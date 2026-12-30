@@ -286,6 +286,8 @@ class AllChatsViewModelTest {
 
     private val AllChatsViewModel.rows get() = state.value.chats.map { it.owner.profile.name to it.session.id }
 
+    private fun AllChatsViewModel.profile(name: String) = state.value.profiles.single { it.name == name }
+
     /** [count] chats a minute apart, the newest at [from]. */
     private fun chats(prefix: String, count: Int, from: Double) = (0 until count).map { Row("$prefix$it", from - it * 60) }
 
@@ -537,7 +539,7 @@ class AllChatsViewModelTest {
 
     /** What tapping the chat "same" of [profile] opens. */
     private fun AllChatsViewModel.opening(profile: String): ChatTarget =
-        target(gateway, state.value.profiles.single { it.name == profile }, "same", "Same")
+        target(gateway, profile(profile), "same", "Same")
 
     @Test
     fun aChatGoesByItsProfilesNameAndKeepsItsDraftWhoeverTheGatewayRunsAs() = runTest(dispatcher) {
@@ -1113,15 +1115,63 @@ class AllChatsViewModelTest {
     }
 
     @Test
+    fun theListComesBackAsItWasLeftByWayOfOneProfileAndOnTheNextLaunch() = runTest(dispatcher) {
+        fake.rows["default"] = listOf(Row("a", NOW - 10))
+        fake.rows["research"] = listOf(Row("b", NOW - 20))
+        val vm = opened()
+        fun AllChatsViewModel.shows() = state.value.run { Triple(on, groupBy, narrowed.map { it.session.id }) }
+        val left = Triple(true, ChatGrouping.Project, listOf("b"))
+        vm.setGroupBy(ChatGrouping.Project)
+        vm.pick(vm.profile("research"))
+        assertEquals(left, vm.shows())
+
+        vm.setOn(false)
+        settle()
+        assertFalse(vm.state.value.on)
+        vm.setOn(true)
+        settle()
+        assertEquals(left, vm.shows())
+
+        // Another gateway has picks of its own.
+        val other = SavedGateway("https://other.example.ts.net")
+        vm.bind(other)
+        vm.setProfiles(bots(of = other))
+        vm.setOn(true)
+        settle()
+        assertTrue(vm.state.value.picked.isEmpty())
+        vm.bind(gateway)
+        settle()
+        assertEquals(left, vm.shows())
+
+        // Closed while it showed one profile.
+        vm.setOn(false)
+        settle()
+        val next = viewModel()
+        backgroundScope.launch { next.state.collect {} }
+        next.bind(gateway)
+        settle()
+        next.setOn(true)
+        settle()
+        assertEquals(left, next.shows())
+
+        // Taken back they stay so too.
+        next.pick(null)
+        next.setOn(false)
+        next.setOn(true)
+        settle()
+        assertEquals(listOf("a", "b"), next.state.value.narrowed.map { it.session.id })
+    }
+
+    @Test
     fun aPickedProfileThatIsHiddenNoLongerNarrowsTheList() = runTest(dispatcher) {
         fake.rows["default"] = listOf(Row("a", NOW - 10))
         fake.rows["research"] = listOf(Row("b", NOW - 20))
         val vm = opened()
-        vm.pick(vm.state.value.shown.first { it.name == "research" })
+        vm.pick(vm.profile("research"))
         settle()
         assertEquals(listOf("b"), vm.state.value.narrowed.map { it.session.id })
 
-        // Its chip goes with it, so nothing would be left to take the pick back with.
+        // It leaves the menu too, so nothing would be left to take the pick back with.
         vm.setProfiles(bots("research", "lab"))
         settle()
         assertTrue(vm.state.value.picked.isEmpty())

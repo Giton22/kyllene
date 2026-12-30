@@ -48,6 +48,19 @@ class AllChatsTest {
         assertNotEquals(chat("a").key, chat("a", profile = research).key)
     }
 
+    private val profiles = listOf("a", "b", "c").map { KnownProfile(it) }
+
+    @Test
+    fun aTappedProfileIsPickedOrTakenOutAndAllOfThemAreAsGoodAsNone() {
+        val (a, b, c) = profiles
+        val none = emptySet<String>()
+        assertEquals(setOf("a"), none.picking(a, profiles))
+        assertEquals(setOf("a", "b"), setOf("a").picking(b, profiles))
+        assertEquals(none, setOf("a").picking(a, profiles))
+        assertEquals(none, setOf("a", "b").picking(c, profiles))
+        assertEquals(none, setOf("a", "b").picking(null, profiles))
+    }
+
     @Test
     fun aChatIsInTheGroupOfItsMostPressingState() {
         assertEquals(StatusGroup.NeedsYou, statusGroup(RowStatus(waiting = Waiting.Approval, running = true)))

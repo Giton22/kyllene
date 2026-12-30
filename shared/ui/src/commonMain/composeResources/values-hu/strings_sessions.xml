@@ -555,6 +555,7 @@
 
     <!-- All profiles: the chats of every profile in one list -->
     <string name="sessions_all_profiles">Minden profil</string>
+    <string name="sessions_choose_profiles">Profilok választása</string>
     <string name="sessions_group_by">Csoportosítás</string>
     <string name="sessions_group_by_status">Állapot</string>
     <string name="sessions_group_by_profile">Profil</string>

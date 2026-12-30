@@ -1,7 +1,6 @@
 package dev.hermeskotlin.ui.sessions
 
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -13,11 +12,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -63,7 +62,11 @@ import com.composables.icons.lucide.Pin
 import com.composables.icons.lucide.PinOff
 import com.composables.icons.lucide.SearchX
 import com.composables.icons.lucide.Trash2
+import com.composables.icons.lucide.Users
+import com.composeunstyled.AnchorAlignment
+import com.composeunstyled.DropdownMenuPanelScope
 import com.composeunstyled.Text
+import com.composeunstyled.UnstyledIcon
 import com.composeunstyled.theme.Theme
 import dev.hermeskotlin.core.bots.Bot
 import dev.hermeskotlin.core.bots.showsPicture
@@ -77,6 +80,8 @@ import dev.hermeskotlin.designsystem.components.BottomSheet
 import dev.hermeskotlin.designsystem.components.Button
 import dev.hermeskotlin.designsystem.components.ButtonVariant
 import dev.hermeskotlin.designsystem.components.Chip
+import dev.hermeskotlin.designsystem.components.DropdownMenu
+import dev.hermeskotlin.designsystem.components.MenuChoice
 import dev.hermeskotlin.designsystem.components.MinTouchTarget
 import dev.hermeskotlin.designsystem.components.SegmentedControl
 import dev.hermeskotlin.designsystem.components.SheetHeader
@@ -341,6 +346,7 @@ internal fun AllChatsList(
     faces: ProfileFaces,
     row: @Composable (OwnedChat) -> Unit,
     onGroupBy: (ChatGrouping) -> Unit,
+    /** It was tapped in the menu of profiles; null for all profiles. */
     onPick: (KnownProfile?) -> Unit,
     onLoadMore: () -> Unit,
     onRetry: () -> Unit,
@@ -398,28 +404,7 @@ internal fun AllChatsList(
             }
         }
         item(key = "profiles") {
-            // The counts are of what the list goes back to; by date that is as far as it was read so far, which says nothing.
-            val counts = if (state.groupBy == ChatGrouping.Date) emptyMap() else state.chats.groupingBy { it.owner.profile.name }.eachCount()
-            Row(
-                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Chip(
-                    stringResource(Res.string.sessions_filter_all),
-                    selected = state.picked.isEmpty(),
-                    onClick = { onPick(null) },
-                    count = state.chats.size.takeIf { counts.isNotEmpty() && state.partlyRead.isEmpty() },
-                )
-                state.shown.forEach { profile ->
-                    Chip(
-                        profile.label,
-                        selected = profile.name in state.picked,
-                        onClick = { onPick(profile) },
-                        count = counts[profile.name].takeUnless { profile.name in state.partlyRead },
-                        leading = { faces.Face(profile, 16.dp) },
-                    )
-                }
-            }
+            Box(Modifier.padding(horizontal = 6.dp)) { ProfileFilter(state, faces, onPick) }
         }
         if (state.savedCopyAt != null || state.unreadable.isNotEmpty()) {
             item(key = "unreadable") {
@@ -469,6 +454,72 @@ internal fun AllChatsList(
     }
 }
 
+/** The profiles the list is narrowed to, as the button that opens the menu of them. It stays open: several can be picked. */
+@Composable
+private fun ProfileFilter(state: AllChatsUiState, faces: ProfileFaces, onPick: (KnownProfile?) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    val allWord = stringResource(Res.string.sessions_all_profiles)
+    // The counts are of what the list goes back to; by date that is as far as it was read so far, which says nothing.
+    val counts = remember(state.chats, state.groupBy) {
+        if (state.groupBy == ChatGrouping.Date) emptyMap() else state.chats.groupingBy { it.owner.profile.name }.eachCount()
+    }
+    DropdownMenu(
+        expanded = open,
+        onExpandedChange = { open = it },
+        alignment = AnchorAlignment.Start,
+        maxHeight = PROJECT_MENU_MAX_HEIGHT,
+        items = {
+            MenuChoice(
+                allWord,
+                Lucide.Users,
+                selected = state.picked.isEmpty(),
+                onClick = { onPick(null) },
+                count = state.chats.size.takeIf { counts.isNotEmpty() && state.partlyRead.isEmpty() },
+            )
+            ProfileChoices(
+                state.shown,
+                face = { profile, size -> faces.Face(profile, size) },
+                isPicked = { it.name in state.picked },
+                onPick = onPick,
+                closes = false,
+                count = { profile -> counts[profile.name].takeUnless { profile.name in state.partlyRead } },
+            )
+        },
+    ) {
+        val picked = state.shown.filter { it.name in state.picked }
+        MenuPill(
+            picked.joinToString { it.label }.ifEmpty { allWord },
+            open,
+            onClickLabel = stringResource(Res.string.sessions_choose_profiles),
+            onClick = { open = !open },
+        ) { tint ->
+            val only = picked.singleOrNull()
+            if (only != null) faces.Face(only, 16.dp)
+            else UnstyledIcon(Lucide.Users, contentDescription = null, tint = tint, modifier = Modifier.size(14.dp))
+        }
+    }
+}
+
+/** [profiles] as choices of a menu, each with its face. */
+@Composable
+internal fun DropdownMenuPanelScope.ProfileChoices(
+    profiles: List<KnownProfile>,
+    face: @Composable (KnownProfile, Dp) -> Unit,
+    isPicked: (KnownProfile) -> Boolean,
+    onPick: (KnownProfile) -> Unit,
+    closes: Boolean = true,
+    count: (KnownProfile) -> Int? = { null },
+) = profiles.forEach { profile ->
+    MenuChoice(
+        profile.label,
+        leading = { size -> face(profile, size) },
+        selected = isPicked(profile),
+        onClick = { onPick(profile) },
+        count = count(profile),
+        closes = closes,
+    )
+}
+
 /** The list drawn from [initial] alone, for previews and tests: it groups, narrows and folds for real. */
 @Composable
 internal fun AllChatsSample(initial: AllChatsUiState, nowMillis: Long, isSelected: (OwnedChat) -> Boolean = { false }) {
@@ -481,13 +532,11 @@ internal fun AllChatsSample(initial: AllChatsUiState, nowMillis: Long, isSelecte
         faces = faces,
         row = { chat -> AllChatsRow(chat, state.groupBy, faces, selected = isSelected(chat), onClick = {}, onActions = {}) },
         onGroupBy = { state = state.copy(groupBy = it) },
-        onPick = { profile -> state = state.copy(picked = profile?.let { state.picked.toggled(it.name) }.orEmpty()) },
+        onPick = { state = state.copy(picked = state.picked.picking(it, state.shown)) },
         onLoadMore = {},
         onRetry = {},
     )
 }
-
-private fun Set<String>.toggled(name: String): Set<String> = if (name in this) this - name else this + name
 
 /** One chat, with its profile's face; under that profile's own label ([by] is by profile) it needs none. */
 @Composable

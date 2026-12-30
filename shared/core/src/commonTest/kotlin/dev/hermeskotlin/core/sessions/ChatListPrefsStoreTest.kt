@@ -48,7 +48,9 @@ class ChatListPrefsStoreTest {
         val keys = InMemoryKeyValueStore()
         val store = ChatListPrefsStore(keys)
         val home = GatewayUrl.parse("https://home.example.ts.net")
-        val here = AllProfilesGateway(on = true, profiles = listOf(KnownProfile("default"), KnownProfile("secret")), launch = "default")
+        val here = AllProfilesGateway(
+            on = true, profiles = listOf(KnownProfile("default"), KnownProfile("secret")), launch = "default", picked = setOf("secret"),
+        )
         store.edit { it.copy(allProfiles = AllProfilesPrefs(groupBy = "Date", byGateway = mapOf(home.value to here, "https://other.example" to here))) }
 
         store.forgetProfiles(home)
@@ -62,7 +64,9 @@ class ChatListPrefsStoreTest {
         val store = ChatListPrefsStore(InMemoryKeyValueStore())
         val home = GatewayUrl.parse("https://home.example.ts.net")
         val away = GatewayUrl.parse("https://away.example")
-        val here = AllProfilesGateway(on = true, profiles = listOf(KnownProfile("default"), KnownProfile("work")), launch = "default")
+        val here = AllProfilesGateway(
+            on = true, profiles = listOf(KnownProfile("default"), KnownProfile("work")), launch = "default", picked = setOf("work"),
+        )
         store.edit { it.copy(allProfiles = AllProfilesPrefs(byGateway = mapOf(home.value to here))) }
         store.moveProfiles(home, away)
         assertEquals(mapOf(home.value to here, away.value to here), store.read().allProfiles.byGateway)

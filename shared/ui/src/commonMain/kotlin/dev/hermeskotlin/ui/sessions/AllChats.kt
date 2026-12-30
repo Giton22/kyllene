@@ -25,6 +25,16 @@ data class ChatOwner(val gateway: GatewayUrl, val profile: KnownProfile) {
 }
 
 /**
+ * The picked profiles, by name, after a tap on [tapped]: it is added, or taken out if it was in. Null stands for all profiles,
+ * which is none picked. So is having picked each of those [shown].
+ */
+internal fun Set<String>.picking(tapped: KnownProfile?, shown: List<KnownProfile>): Set<String> {
+    val name = tapped?.name ?: return emptySet()
+    val picked = if (name in this) this - name else this + name
+    return picked.takeUnless { it.size == shown.size }.orEmpty()
+}
+
+/**
  * A chat in the list of all profiles: whose it is and which of that profile's lists it came in ([filter]), what its row
  * says besides the title, and the project it is in.
  */

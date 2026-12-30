@@ -570,6 +570,7 @@
 
     <!-- All profiles: the chats of every profile in one list -->
     <string name="sessions_all_profiles">All profiles</string>
+    <string name="sessions_choose_profiles">Choose profiles</string>
     <string name="sessions_group_by">Group by</string>
     <string name="sessions_group_by_status">Status</string>
     <string name="sessions_group_by_profile">Profile</string>

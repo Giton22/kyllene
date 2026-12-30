@@ -555,6 +555,7 @@
 
     <!-- All profiles: the chats of every profile in one list -->
     <string name="sessions_all_profiles">Alle Profile</string>
+    <string name="sessions_choose_profiles">Profile wählen</string>
     <string name="sessions_group_by">Gruppieren nach</string>
     <string name="sessions_group_by_status">Status</string>
     <string name="sessions_group_by_profile">Profil</string>

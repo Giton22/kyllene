@@ -22,6 +22,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -32,6 +36,8 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -83,6 +89,9 @@ private val MENU_FALLBACK_HEIGHT = 440.dp
 /** A menu always shows at least a row, however short the window. */
 private val MENU_MIN_HEIGHT = 56.dp
 
+/** With this much room under its anchor, a long menu stays there and scrolls; with less it moves up over the anchor. */
+private val MENU_ROOM_ENOUGH = 240.dp
+
 /**
  * A small menu that opens right under its [anchor] (or above it, when [above], for an anchor at the bottom of
  * the screen), lined up with the anchor's end edge (or its start edge, per [alignment]). Controlled: open with [expanded]; picking an item, tapping
@@ -105,10 +114,11 @@ fun DropdownMenu(
     anchor: @Composable () -> Unit,
 ) {
     val shape = RoundedCornerShape(Theme[radii][radiusMedium])
+    var anchorBottom by remember { mutableFloatStateOf(0f) }
     UnstyledDropdownMenu(
         expanded,
         onExpandedChange,
-        modifier,
+        modifier.onGloballyPositioned { anchorBottom = it.boundsInWindow().bottom },
         if (above) AnchorSide.Top else AnchorSide.Bottom,
         alignment,
         4.dp,
@@ -119,12 +129,14 @@ fun DropdownMenu(
             // measure at all. The menu's window is edge to edge, so rows under the bars would take no taps.
             val density = LocalDensity.current
             val window = LocalWindowInfo.current.containerSize.height
-            val bars = WindowInsets.safeDrawing.let { it.getTop(density) + it.getBottom(density) }
-            val roomOnScreen = with(density) { (window - bars).toDp() } - MENU_SCREEN_MARGIN
+            val (barTop, barBottom) = WindowInsets.safeDrawing.let { it.getTop(density) to it.getBottom(density) }
+            val roomOnScreen = with(density) { (window - barTop - barBottom).toDp() } - MENU_SCREEN_MARGIN
+            // The library keeps a menu within its window, which goes on under the bars. A long menu has to end above them.
+            val roomBelow = with(density) { (window - barBottom - anchorBottom).toDp() } - MENU_SCREEN_MARGIN
             val cap = maxHeight.takeIf { it.isSpecified && it.isFinite }
             val tallest = when {
                 window <= 0 -> cap ?: MENU_FALLBACK_HEIGHT
-                cap != null -> minOf(cap, roomOnScreen)
+                cap != null -> minOf(cap, if (!above && roomBelow >= MENU_ROOM_ENOUGH) roomBelow else roomOnScreen)
                 else -> roomOnScreen
             }.coerceAtLeast(MENU_MIN_HEIGHT)
             val scroll = rememberScrollState()
@@ -208,7 +220,7 @@ private class MenuRowSize(val height: Dp, val horizontal: Dp, val vertical: Dp, 
 
 /**
  * One choice in a [DropdownMenu] that picks among options: an icon, the label, an optional [count] in mono, and
- * a tick on the [selected] one. The menu closes when it is picked.
+ * a tick on the [selected] one. Picking it closes the menu, unless [closes] is off: for menus where several can be picked.
  */
 @Composable
 fun DropdownMenuPanelScope.MenuChoice(
@@ -217,11 +229,28 @@ fun DropdownMenuPanelScope.MenuChoice(
     selected: Boolean,
     onClick: () -> Unit,
     count: Int? = null,
+    closes: Boolean = true,
+) = MenuChoice(
+    text,
+    leading = { size -> UnstyledIcon(icon, contentDescription = null, tint = Theme[colors][textSecondary], modifier = Modifier.size(size)) },
+    selected, onClick, count, closes,
+)
+
+/** A choice with something other than an icon in front, such as a face, drawn at the given size. */
+@Composable
+fun DropdownMenuPanelScope.MenuChoice(
+    text: String,
+    leading: @Composable (Dp) -> Unit,
+    selected: Boolean,
+    onClick: () -> Unit,
+    count: Int? = null,
+    closes: Boolean = true,
 ) {
     val row = MenuRowSize.current()
     MenuItem(
         onClick = onClick,
         modifier = Modifier.fillMaxWidth().heightIn(min = row.height).semantics { this.selected = selected },
+        closeOnClick = closes,
         indication = rememberHoverIndication(Theme[colors][textColor]),
     ) {
         Row(
@@ -229,7 +258,7 @@ fun DropdownMenuPanelScope.MenuChoice(
             horizontalArrangement = Arrangement.spacedBy(row.gap),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            UnstyledIcon(icon, contentDescription = null, tint = Theme[colors][textSecondary], modifier = Modifier.size(row.icon))
+            leading(row.icon)
             Text(
                 text,
                 style = Theme[typography][row.style].copy(fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal),

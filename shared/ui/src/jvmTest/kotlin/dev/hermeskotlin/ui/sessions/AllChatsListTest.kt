@@ -25,6 +25,7 @@ import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasScrollToIndexAction
+import androidx.compose.ui.test.hasStateDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isSelectable
 import androidx.compose.ui.test.performClick
@@ -115,13 +116,36 @@ class AllChatsListTest {
     }
 
     @Test
-    fun theChipsNarrowTheListToTheProfilesPicked() = list {
-        onNode(choice("All")).assertIsSelected()
-        tap(choice("Lab"))
-        onNode(choice("All")).assertIsNotSelected()
-        assertEquals(listOf("Chat asks", "Chat two"), order("Chat one", "Chat two", "Chat asks", "Chat job1"))
+    fun theMenuNarrowsTheListToTheProfilesPickedInIt() = list {
+        tap(hasText("All profiles"))
+        onNode(choice("All profiles")).assertIsSelected()
         // A hidden profile isn't offered.
         assertEquals(0, onAllNodes(hasText("Old")).fetchSemanticsNodes().size)
+        tap(choice("Lab"))
+        assertEquals(listOf("Chat asks", "Chat two"), order("Chat one", "Chat two", "Chat asks", "Chat job1"))
+        // It stays open, to pick another. With all of them picked it is all profiles again.
+        onNode(choice("Lab")).assertIsSelected()
+        onNode(choice("All profiles")).assertIsNotSelected()
+        tap(choice("Home"))
+        onNode(choice("All profiles")).assertIsSelected()
+        onNode(choice("Home")).assertIsNotSelected()
+    }
+
+    @Test
+    fun theButtonOfTheMenuNamesTheProfilesPicked() {
+        val shop = KnownProfile("shop", "Shop")
+        val button = hasStateDescription("Expanded")
+        list(content = { AllChatsSample(state.copy(profiles = state.profiles + shop), now * 1000) }) {
+            tap(hasText("All profiles"))
+            tap(choice("Shop"))
+            onNode(button and hasText("Shop")).assertExists()
+            // In the order of the menu, not in that of the taps.
+            tap(choice("Home"))
+            onNode(button and hasText("Home, Shop")).assertExists()
+            // That one closes it, as there is nothing to add to it.
+            tap(choice("All profiles"))
+            onNode(hasStateDescription("Collapsed") and hasText("All profiles")).assertExists()
+        }
     }
 
     @Test

@@ -145,8 +145,13 @@ class AllChatsViewModel(
         val restored: Boolean = false,
     ) {
         /** What is saved of the gateway. */
-        val here: AllProfilesGateway get() = AllProfilesGateway(on, profiles, launch)
+        val here: AllProfilesGateway get() = AllProfilesGateway(on, profiles, launch, picked)
         val showing: Boolean get() = here.showing
+
+        val shown: List<KnownProfile> get() = profiles.filterNot { it.hidden }
+
+        /** Without the picks that are hidden or gone: the menu no longer has them, so they couldn't be taken out there. */
+        fun pruned(): Choices = if (picked.isEmpty()) this else copy(picked = picked intersect shown.mapTo(HashSet()) { it.name })
     }
 
     private data class PartKey(val gateway: SavedGateway, val profile: KnownProfile, val filter: SessionListFilter)
@@ -305,11 +310,12 @@ class AllChatsViewModel(
                     on = here?.on ?: false,
                     profiles = here?.profiles.orEmpty(),
                     launch = here?.launch,
+                    picked = here?.picked.orEmpty(),
                     groupBy = ChatGrouping.entries.find { it.name == saved.groupBy } ?: ChatGrouping.Status,
                     sort = ChatSort.entries.find { it.name == saved.sort } ?: ChatSort.Recent,
                     runs = RUN_FILTERS.filterTo(LinkedHashSet()) { it.name in saved.runs },
                     restored = true,
-                )
+                ).pruned()
             }
         }
     }
@@ -329,29 +335,18 @@ class AllChatsViewModel(
         // Another gateway's, or not read yet.
         if (bots.gateway == null || bots.gateway != choices.value.gateway?.gatewayUrl || bots.all.isEmpty()) return
         val profiles = knownProfiles(bots.all)
-        choose { now ->
-            // One that is hidden or gone has no chip left to take it out with.
-            now.copy(profiles = profiles, picked = now.picked intersect profiles.filterNot { it.hidden }.mapTo(HashSet()) { it.name })
-        }
+        choose { it.copy(profiles = profiles).pruned() }
     }
 
     /** Opens the chat [id] of [profile], or with no [id] a new one there. It goes by the profile's name, whoever the gateway runs as. */
     internal fun target(gateway: SavedGateway, profile: KnownProfile, id: String?, title: String?, readUpTo: Double? = null): ChatTarget =
         ChatTarget(gateway, id, title, profile = profile.name, readUpTo = readUpTo, launchByName = profile.name == choices.value.launch)
 
-    /** Lists all profiles, or just the one in use. */
-    fun setOn(on: Boolean) = choose { it.copy(on = on, picked = emptySet()) }
+    /** Lists all profiles, or just the one in use. The picked ones are kept for when it lists all again. */
+    fun setOn(on: Boolean) = choose { it.copy(on = on) }
 
     /** Adds [profile] to those the list is narrowed to, or takes it out; null shows all of them. */
-    fun pick(profile: KnownProfile?) = choices.update { now ->
-        val picked = when {
-            profile == null -> emptySet()
-            profile.name in now.picked -> now.picked - profile.name
-            else -> now.picked + profile.name
-        }
-        // All of them, one by one, is the same as all of them.
-        now.copy(picked = picked.takeUnless { it.size == now.profiles.count { p -> !p.hidden } }.orEmpty())
-    }
+    fun pick(profile: KnownProfile?) = choose { it.copy(picked = it.picked.picking(profile, it.shown)) }
 
     fun setGroupBy(by: ChatGrouping) = choose { it.copy(groupBy = by) }
 
@@ -432,7 +427,7 @@ class AllChatsViewModel(
 
     private fun wanted(choices: Choices): List<PartKey> {
         val gateway = choices.gateway?.takeIf { choices.showing } ?: return emptyList()
-        return choices.profiles.filterNot { it.hidden }.flatMap { profile ->
+        return choices.shown.flatMap { profile ->
             PART_FILTERS.filter { it == SessionListFilter.Chats || it in choices.runs }.map { PartKey(gateway, profile, it) }
         }
     }

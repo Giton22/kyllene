@@ -3994,9 +3994,7 @@ internal val PROJECT_MENU_MAX_HEIGHT = 412.dp
 @Composable
 internal fun RowScope.ProjectMenuButton(projects: List<Project>, selected: Project?, onSelect: (Project?) -> Unit) {
     var open by remember { mutableStateOf(false) }
-    val shape = CircleShape
     val chooseLabel = stringResource(Res.string.sessions_choose_project)
-    val menuState = stringResource(if (open) Res.string.sessions_expanded else Res.string.sessions_collapsed)
     val shown = selected?.label ?: stringResource(Res.string.sessions_all_projects)
     // Takes all the room the buttons beside it leave, with the pill hugging the start: a long name gets that
     // room before it is cut short, and the buttons stay at the end.
@@ -4019,55 +4017,75 @@ internal fun RowScope.ProjectMenuButton(projects: List<Project>, selected: Proje
                 }
             },
         ) {
-            val interaction = remember { MutableInteractionSource() }
-            val content = Theme[colors][textSecondary]
-            // A 32dp pill drawn inside a full-height touch target, as a Chip is.
-            Box(
-                Modifier
-                    .heightIn(min = MinTouchTarget)
-                    .handCursor()
-                    .clickable(interaction, indication = null, role = Role.DropdownList, onClickLabel = chooseLabel) { open = !open }
-                    // The name and count are read from the pill's text; the state says whether the menu shows.
-                    .semantics { stateDescription = menuState },
-                contentAlignment = Alignment.CenterStart,
-            ) {
-                Row(
-                    Modifier
-                        .heightIn(min = 32.dp)
-                        .clip(shape)
-                        .border(1.dp, Theme[colors][stroke], shape)
-                        .background(Theme[colors][surface2], shape)
-                        .indication(interaction, rememberHoverIndication(content))
-                        .padding(start = 12.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    // The same icon the picked project has in the menu.
-                    UnstyledIcon(projectIcon(selected), contentDescription = null, tint = content, modifier = Modifier.size(14.dp))
-                    Text(
-                        shown,
-                        style = Theme[typography][label].copy(fontWeight = FontWeight.Medium),
-                        color = content,
-                        singleLine = true,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false),
-                    )
-                    selected?.let {
-                        Text(
-                            it.sessionCount.toString(),
-                            style = Theme[typography][code].copy(fontSize = 12.sp),
-                            color = Theme[colors][textTertiary],
-                            singleLine = true,
-                        )
-                    }
-                    UnstyledIcon(
-                        if (open) Lucide.ChevronUp else Lucide.ChevronDown,
-                        contentDescription = null,
-                        tint = Theme[colors][textTertiary],
-                        modifier = Modifier.size(16.dp),
-                    )
-                }
+            // The same icon the picked project has in the menu.
+            MenuPill(shown, open, chooseLabel, onClick = { open = !open }, count = selected?.sessionCount) { tint ->
+                UnstyledIcon(projectIcon(selected), contentDescription = null, tint = tint, modifier = Modifier.size(14.dp))
             }
+        }
+    }
+}
+
+/**
+ * The button that opens a menu and shows what is picked in it: a 32dp pill drawn inside a full-height touch target, as a Chip
+ * is. [leading] is drawn before the [text], in the color it is given, and [aside] after it, such as the gateway of a profile.
+ */
+@Composable
+internal fun MenuPill(
+    text: String,
+    open: Boolean,
+    onClickLabel: String,
+    onClick: () -> Unit,
+    count: Int? = null,
+    aside: String? = null,
+    leading: @Composable (Color) -> Unit,
+) {
+    val shape = CircleShape
+    val menuState = stringResource(if (open) Res.string.sessions_expanded else Res.string.sessions_collapsed)
+    val interaction = remember { MutableInteractionSource() }
+    val content = Theme[colors][textSecondary]
+    val tertiary = Theme[colors][textTertiary]
+    Box(
+        Modifier
+            .heightIn(min = MinTouchTarget)
+            .handCursor()
+            .clickable(interaction, indication = null, role = Role.DropdownList, onClickLabel = onClickLabel, onClick = onClick)
+            // The name and count are read from the pill's text; the state says whether the menu shows.
+            .semantics { stateDescription = menuState },
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        Row(
+            Modifier
+                .heightIn(min = 32.dp)
+                .clip(shape)
+                .border(1.dp, Theme[colors][stroke], shape)
+                .background(Theme[colors][surface2], shape)
+                .indication(interaction, rememberHoverIndication(content))
+                .padding(start = 12.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            leading(content)
+            Text(
+                // One text, so that what comes after the name is what is cut short.
+                buildAnnotatedString {
+                    append(text)
+                    if (aside != null) withStyle(SpanStyle(color = tertiary, fontWeight = FontWeight.Normal)) { append(" · $aside") }
+                },
+                style = Theme[typography][label].copy(fontWeight = FontWeight.Medium),
+                color = content,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false),
+            )
+            if (count != null) {
+                Text(count.toString(), style = Theme[typography][code].copy(fontSize = 12.sp), color = tertiary, singleLine = true)
+            }
+            UnstyledIcon(
+                if (open) Lucide.ChevronUp else Lucide.ChevronDown,
+                contentDescription = null,
+                tint = tertiary,
+                modifier = Modifier.size(16.dp),
+            )
         }
     }
 }

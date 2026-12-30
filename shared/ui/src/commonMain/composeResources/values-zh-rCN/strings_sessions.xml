@@ -535,6 +535,7 @@
 
     <!-- All profiles: the chats of every profile in one list -->
     <string name="sessions_all_profiles">所有配置</string>
+    <string name="sessions_choose_profiles">选择配置</string>
     <string name="sessions_group_by">分组方式</string>
     <string name="sessions_group_by_status">状态</string>
     <string name="sessions_group_by_profile">配置</string>

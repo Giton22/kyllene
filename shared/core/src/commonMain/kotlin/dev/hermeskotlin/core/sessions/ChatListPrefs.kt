@@ -43,10 +43,16 @@ data class AllProfilesPrefs(
  * Whether the sidebar lists all of one gateway's profiles ([on]), and the [profiles] it had when they were last read,
  * so the saved chats can show before the gateway answers, without the hidden ones. [launch] is the profile whose drafts,
  * read marks and saved copies this device keeps under no name: the gateway's launch profile, as it said when first asked.
- * It stays that one, or a gateway started again as another profile would hand that one the drafts of this.
+ * It stays that one, or a gateway started again as another profile would hand that one the drafts of this. [picked] are the
+ * profiles the list was narrowed to, by name; empty when it shows them all.
  */
 @Serializable
-data class AllProfilesGateway(val on: Boolean = false, val profiles: List<KnownProfile> = emptyList(), val launch: String? = null) {
+data class AllProfilesGateway(
+    val on: Boolean = false,
+    val profiles: List<KnownProfile> = emptyList(),
+    val launch: String? = null,
+    val picked: Set<String> = emptySet(),
+) {
     /** With one profile there is nothing to put together, nor a menu to switch it off in. */
     val showing: Boolean get() = on && profiles.size > 1
 }
