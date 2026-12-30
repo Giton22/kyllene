@@ -9,9 +9,12 @@ import dev.hermeskotlin.core.rpc.json
 import dev.hermeskotlin.core.rpc.param
 import dev.hermeskotlin.core.sessions.SessionsApi
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlin.coroutines.EmptyCoroutineContext
@@ -25,6 +28,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class ChatHostOwnershipTest {
     @Test
     fun ordinaryChatSwitchKeepsAccountOwnershipButCloseAndReopenCannotReviveOldSources() = runTest {
@@ -285,6 +289,26 @@ class ChatHostOwnershipTest {
         assertEquals(host.ownerVersion.value, reopened.ownerVersion)
         assertEquals(captured, first.ownerVersion)
         host.close()
+        gateway.client.close()
+    }
+
+    @Test
+    fun switchingChatsDoesNotEmitTransientNullSession() = runTest {
+        val gateway = FakeGateway(backgroundScope)
+        val host = ChatHost(gateway.connection, SessionsApi(gateway.client), backgroundScope)
+        val first = host.open(FakeGateway.URL, "s1", "First", "work")
+        val seen = mutableListOf<ChatSession?>()
+        val collector = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            host.session.collect { seen += it }
+        }
+        val second = host.open(FakeGateway.URL, "s2", "Second", "work")
+        assertNotSame(first, second)
+        assertFalse(seen.any { it == null }, "Switching chats must not emit a transient null session")
+        assertEquals(listOf<ChatSession?>(first, second), seen)
+
+        host.close()
+        assertEquals(null, seen.last())
+        collector.cancel()
         gateway.client.close()
     }
 

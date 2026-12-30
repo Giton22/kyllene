@@ -22,6 +22,7 @@ import androidx.core.content.edit
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.lifecycleScope
 import androidx.core.content.pm.ShortcutManagerCompat
+import dev.hermeskotlin.android.notify.AppVisibility
 import dev.hermeskotlin.android.notify.BotNotifier
 import dev.hermeskotlin.android.notify.BotShortcuts
 import dev.hermeskotlin.android.notify.ChatNotifications
@@ -72,6 +73,7 @@ class HeraldActivity : FragmentActivity() {
     private val appScope: CoroutineScope by inject()
     private val bots: BotNotifier by inject()
     private val notifications: ChatNotifications by inject()
+    private val visibility: AppVisibility by inject()
     private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
 
     private val app get() = application as HermesApplication
@@ -127,6 +129,7 @@ class HeraldActivity : FragmentActivity() {
                     locked = locked,
                     onUnlock = lockGate::ask,
                     phoneQuestion = question,
+                    onVisibleConversation = visibility::setConversation,
                 )
             }
         }
@@ -233,8 +236,6 @@ class HeraldActivity : FragmentActivity() {
     override fun onResume() {
         super.onResume()
         resumed.value = true
-        // In front, so the user sees the chats: a call ringing for an answer is answered by looking.
-        notifications.hangUp()
         if (promptOnResume) {
             promptOnResume = false
             lockGate.ask()

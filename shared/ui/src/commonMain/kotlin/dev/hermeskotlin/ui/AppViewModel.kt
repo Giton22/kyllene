@@ -213,6 +213,11 @@ class AppViewModel(
     private val _openingCall = MutableStateFlow(false)
     val openingCall: StateFlow<Boolean> = _openingCall.asStateFlow()
 
+    private val _openingLink = MutableStateFlow(false)
+
+    /** A tapped notification or external link is resolving before the route moves to its chat. */
+    val openingLink: StateFlow<Boolean> = _openingLink.asStateFlow()
+
     /** A share from another app waiting for its chat: the screen offers the open chats and a new one. */
     private val _sharePicker = MutableStateFlow<ComposeDraft?>(null)
     val sharePicker: StateFlow<ComposeDraft?> = _sharePicker.asStateFlow()
@@ -289,21 +294,26 @@ class AppViewModel(
                 .collect { link ->
                     links.consume(link)
                     if (!link.current()) return@collect
-                    cancelPendingCall()
-                    if (link.draft?.start == DraftStart.VoiceChat) {
-                        openDefaultCall()
-                        return@collect
-                    }
-                    val open = openTarget()
-                    val bot = link.bot
-                    val stored = link.storedSessionId
-                    when {
-                        bot != null -> {
-                            val readUpTo = stored?.let { lastLook(it, profile = bot) }
-                            if (link.current()) openBotLink(bot, link.title, stored, link.draft, readUpTo)
+                    _openingLink.value = true
+                    try {
+                        cancelPendingCall()
+                        if (link.draft?.start == DraftStart.VoiceChat) {
+                            openDefaultCall()
+                            return@collect
                         }
-                        stored == null -> if (link.chooseTarget) _sharePicker.value = link.draft else newChat(link.draft)
-                        open != null -> openNamed(stored, link.title, link.origin, open)
+                        val open = openTarget()
+                        val bot = link.bot
+                        val stored = link.storedSessionId
+                        when {
+                            bot != null -> {
+                                val readUpTo = stored?.let { lastLook(it, profile = bot) }
+                                if (link.current()) openBotLink(bot, link.title, stored, link.draft, readUpTo)
+                            }
+                            stored == null -> if (link.chooseTarget) _sharePicker.value = link.draft else newChat(link.draft)
+                            open != null -> openNamed(stored, link.title, link.origin, open)
+                        }
+                    } finally {
+                        _openingLink.value = false
                     }
                 }
         }
