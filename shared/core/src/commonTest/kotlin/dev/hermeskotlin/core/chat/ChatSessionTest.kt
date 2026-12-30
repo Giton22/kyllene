@@ -4784,6 +4784,58 @@ class ChatSessionTest {
     }
 
     @Test
+    fun dismissingAFailedSendLeavesHistoryAndDoesNotResend() = runTest {
+        val (chat, transport) = resumedChat(backgroundScope, mapOf("prompt.submit" to "error:4000"))
+        val historyBefore = chat.state.value.messages
+        assertEquals(SendOutcome.Unsettled, chat.submitCardAnswer("hello"))
+        val failed = assertIs<ChatMessage.User>(chat.state.value.messages.last())
+        assertEquals(SendCheck.NotReceived, failed.check)
+
+        chat.dismissFailedSend(failed)
+        chat.dismissFailedSend(failed)
+        assertNull(chat.resend(failed.key))
+        assertEquals(historyBefore, chat.state.value.messages)
+        assertEquals(1, transport.sent.value.count { it.isCall("prompt.submit") })
+        chat.retry()
+        testScheduler.runCurrent()
+        assertEquals(historyBefore, chat.state.value.messages)
+    }
+
+    @Test
+    fun dismissingAFailedSendRequiresTheCurrentFailedCopy() = runTest {
+        val chat = unsettledSend(backgroundScope, "deploy it")
+        val unknown = assertIs<ChatMessage.User>(chat.state.value.messages.last())
+        chat.dismissFailedSend(unknown)
+        assertEquals(unknown, chat.state.value.messages.last())
+
+        chat.checkDelivery(unknown.key)
+        val failed = assertIs<ChatMessage.User>(chat.state.value.messages.last())
+        assertEquals(SendCheck.NotReceived, failed.check)
+        val other = unsettledSend(backgroundScope, "deploy it")
+        other.checkDelivery(unknown.key)
+        val otherCopy = assertIs<ChatMessage.User>(other.state.value.messages.last())
+        assertEquals(failed.key, otherCopy.key)
+        other.dismissFailedSend(failed)
+        assertEquals(otherCopy, other.state.value.messages.last())
+
+        chat.dismissFailedSend(failed)
+        assertEquals(listOf("row-1", "row-2"), chat.state.value.messages.map { it.key })
+        assertEquals(otherCopy, other.state.value.messages.last())
+    }
+
+    @Test
+    fun dismissingAFailedSendAfterLateDeliveryKeepsTheStoredPrompt() = runTest {
+        val chat = unsettledSend(backgroundScope, "deploy it")
+        chat.checkDelivery(chat.state.value.messages.last().key)
+        val failed = assertIs<ChatMessage.User>(chat.state.value.messages.last())
+        history = history.replace("]}", """,{"id":3,"role":"user","content":"deploy it"}]}""")
+        chat.checkDelivery(failed.key)
+
+        chat.dismissFailedSend(failed)
+        assertEquals(listOf("row-1", "row-2", "row-3"), chat.state.value.messages.map { it.key })
+    }
+
+    @Test
     fun checkingDeliveryLaterMarksAMissingPromptSafeToResend() = runTest {
         val chat = unsettledSend(backgroundScope, "deploy it")
         val key = chat.state.value.messages.last().key

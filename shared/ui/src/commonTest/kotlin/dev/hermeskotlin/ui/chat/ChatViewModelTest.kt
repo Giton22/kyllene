@@ -116,6 +116,57 @@ class ChatViewModelTest {
     }
 
     @Test
+    fun dismissFailedSendIgnoresRetiredOwnersAndPromptsFromADifferentChat() = runTest(dispatcher) {
+        val (vm, host) = viewModel(answer = {
+            when (it) {
+                "session.resume" -> """{"session_id":"rt","running":false}"""
+                "prompt.submit" -> ReadyGateway.HOLD
+                else -> null
+            }
+        })
+        connection.start(gateway.gatewayUrl)
+        connection.state.first { it is ConnectionState.Connected }
+        val target = ChatTarget(gateway, "first", "First")
+        vm.open(target)
+        val first = assertNotNull(host.session.value)
+        val submitFirst = launch { first.submitCardAnswer("hello") }
+        runCurrent()
+        val firstCall = sent.map { Json.parseToJsonElement(it).jsonObject }
+            .last { it["method"]?.jsonPrimitive?.content == "prompt.submit" }
+        socket!!.push("""{"jsonrpc":"2.0","id":${firstCall["id"]},"error":{"code":4000,"message":"rejected"}}""")
+        submitFirst.join()
+        val oldFailed = first.state.value.messages.filterIsInstance<ChatMessage.User>().single()
+        assertEquals(SendCheck.NotReceived, oldFailed.check)
+
+        host.invalidateOwner()
+        vm.dismissFailedSend(oldFailed)
+        assertTrue(oldFailed in first.state.value.messages)
+
+        val other = target.copy(storedSessionId = "second", title = "Second")
+        host.open(gateway.gatewayUrl, "second", "Second")
+        vm.dismissFailedSend(oldFailed)
+        assertTrue(oldFailed in first.state.value.messages)
+
+        vm.open(other)
+        val second = assertNotNull(host.session.value)
+        val submitSecond = launch { second.submitCardAnswer("hello") }
+        runCurrent()
+        val secondCall = sent.map { Json.parseToJsonElement(it).jsonObject }
+            .last { it["method"]?.jsonPrimitive?.content == "prompt.submit" }
+        socket!!.push("""{"jsonrpc":"2.0","id":${secondCall["id"]},"error":{"code":4000,"message":"rejected"}}""")
+        submitSecond.join()
+        val newFailed = second.state.value.messages.filterIsInstance<ChatMessage.User>().single()
+        assertEquals(oldFailed.key, newFailed.key)
+
+        vm.composer.setTextAndPlaceCursorAtEnd("keep this draft")
+        vm.dismissFailedSend(oldFailed)
+        assertTrue(newFailed in second.state.value.messages)
+        vm.dismissFailedSend(newFailed)
+        assertTrue(second.state.value.messages.none { it is ChatMessage.User })
+        assertEquals("keep this draft", vm.composer.text.toString())
+    }
+
+    @Test
     fun aCardAnswerSteersWithOtherComposerModesSelected() = runTest(dispatcher) {
         listOf(RunningSend.Queue, RunningSend.StopAndSend).forEach { mode ->
             sent.clear()

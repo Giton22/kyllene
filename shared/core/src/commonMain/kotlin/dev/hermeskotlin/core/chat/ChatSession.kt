@@ -1104,11 +1104,16 @@ class ChatSession(
         if (message.hidden) removeUnsettledPrompt(key, allowHidden = true)
     }
 
-    private fun removeUnsettledPrompt(key: String, allowHidden: Boolean): String? {
+    /** Discard only the failed copy the user saw. Local keys repeat across chats. */
+    fun dismissFailedSend(message: ChatMessage.User) {
+        if (message.canDismissFailedSend) removeUnsettledPrompt(message.key, allowHidden = false, expected = message)
+    }
+
+    private fun removeUnsettledPrompt(key: String, allowHidden: Boolean, expected: ChatMessage.User? = null): String? {
         val message = _state.value.messages.firstOrNull { it.key == key } as? ChatMessage.User ?: return null
         if (!allowHidden && message.hidden) return null
         if (message.check != SendCheck.Unknown && message.check != SendCheck.NotReceived) return null
-        removeUnsettledBubble(key)
+        if (!removeUnsettledBubble(key, expected)) return null
         val submission = message.submissionId
         if (submission != null && submission in pendingThreadRoots.value) {
             val session = _state.value.storedSessionId
@@ -1130,14 +1135,16 @@ class ChatSession(
         if (message.check == SendCheck.UnconfirmedThread) removeUnsettledBubble(key)
     }
 
-    private fun removeUnsettledBubble(key: String) {
-        unsettled.remove(key)
+    private fun removeUnsettledBubble(key: String, expected: ChatMessage.User? = null): Boolean {
         _state.update { state ->
+            if (expected != null && state.messages.none { it === expected }) return false
             state.copy(
                 messages = state.messages.filterNot { it.key == key }.coalescingLiveNotices(),
                 unconfirmedThreadNoticeKey = state.unconfirmedThreadNoticeKey.takeUnless { it == key },
             )
         }
+        unsettled.remove(key)
+        return true
     }
 
     /**
