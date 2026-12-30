@@ -75,7 +75,9 @@ import com.composeunstyled.theme.Theme
 import dev.hermeskotlin.core.chat.ChatMessage
 import dev.hermeskotlin.core.chat.ChatState
 import dev.hermeskotlin.core.chat.InputRequest
+import dev.hermeskotlin.core.chat.InstallState
 import dev.hermeskotlin.core.connection.ConnectionState
+import dev.hermeskotlin.core.gateway.GatewayUrl
 import dev.hermeskotlin.core.settings.SettingsStore
 import dev.hermeskotlin.core.settings.ThemeMode
 import dev.hermeskotlin.designsystem.AccentPalette
@@ -127,6 +129,7 @@ import dev.hermeskotlin.designsystem.components.commitComposingOnEnter
 import dev.hermeskotlin.ui.chat.DictationButton
 import dev.hermeskotlin.ui.chat.DockShadow
 import dev.hermeskotlin.ui.chat.InputRequestPanel
+import dev.hermeskotlin.ui.KeepScreenOn
 import dev.hermeskotlin.ui.chat.ProvideReplySpeaker
 import dev.hermeskotlin.ui.chat.ReplyHeader
 import dev.hermeskotlin.ui.chat.SendButton
@@ -239,6 +242,35 @@ internal data class AssistantCardState(
     val shows: Int = 0,
 )
 
+/**
+ * Over the lock screen, Android puts the screen out five seconds after the key press, and the panel with it: what was
+ * being said is lost. The screen stays on while the panel listens, and when the panel is ready on its chat's gateway:
+ * while a question is on its way ([sending], which covers the wait for a picture and for the gateway to take the
+ * prompt), and while the answer is being written. It goes back to the normal timeout while the turn waits on the
+ * person (an approval, a question, or a connection request), and when the connection is gone or on another gateway,
+ * which can leave a turn marked running.
+ */
+internal fun holdsScreen(
+    phase: AssistantPhase,
+    listening: Boolean,
+    sending: Boolean,
+    chat: ChatState,
+    sessionGateway: GatewayUrl?,
+    connection: ConnectionState,
+): Boolean =
+    listening || phase == AssistantPhase.Ready &&
+        sessionGateway != null &&
+        connection is ConnectionState.Connected &&
+        connection.gateway == sessionGateway &&
+        (sending || chat.running && !chat.waitingOnPerson())
+
+private fun ChatState.waitingOnPerson(): Boolean =
+    inputRequests.isNotEmpty() || connectionRequest?.let { request ->
+        request.sending == null &&
+            request.installs.none { it.state == InstallState.Installing } &&
+            request.installs.any { it.state == InstallState.Pending || it.state == InstallState.Failed || it.browser != null }
+    } == true
+
 /** What the card does: [AssistantPanelModel]'s calls, or nothing in a preview. */
 internal interface AssistantActions {
     val composer: TextFieldState
@@ -271,6 +303,8 @@ private fun Card(
     val dictation by model.voice.dictation.collectAsState()
     val shows by model.shows.collectAsState()
     val speaker by model.speaker.collectAsState()
+    val sending by model.sending.collectAsState()
+    KeepScreenOn(holdsScreen(phase, dictation.active, sending > 0, chat, session?.gateway, connection))
 
     val actions = remember(model) {
         object : AssistantActions {
