@@ -12,6 +12,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.key
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -115,6 +116,7 @@ import dev.hermeskotlin.ui.update.rememberUpdateOffer
 import kotlin.math.roundToInt
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.launch
+import dev.hermeskotlin.core.chat.ChatLinks
 import dev.hermeskotlin.core.inbox.InboxLink
 import dev.hermeskotlin.core.inbox.InboxLinks
 import dev.hermeskotlin.core.rooms.RoomLinks
@@ -123,6 +125,7 @@ import org.koin.compose.koinInject
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.currentStateAsState
 import androidx.compose.runtime.DisposableEffect
@@ -144,6 +147,42 @@ import dev.hermeskotlin.ui.components.rememberTimeWords
 import dev.hermeskotlin.ui.inbox.Words
 import dev.hermeskotlin.ui.resources.*
 import org.jetbrains.compose.resources.stringResource
+
+/** The conversation currently in sight on screen, or [None] when the list, a page, a cover, or nothing is showing. */
+sealed interface VisibleConversation {
+    data object None : VisibleConversation
+
+    /** A chat is on screen; [sessionIds] holds every stored id it goes by, [botName] the bot when it is a bot chat. */
+    data class Chat(val sessionIds: Set<String>, val botName: String? = null) : VisibleConversation
+
+    /** A hosted room is on screen. */
+    data class Room(val roomId: String) : VisibleConversation
+}
+
+@Composable
+internal fun ReportVisibleConversation(
+    conversation: VisibleConversation,
+    onVisibleConversation: (VisibleConversation) -> Unit,
+) {
+    val report by rememberUpdatedState(onVisibleConversation)
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var startEpoch by remember { mutableIntStateOf(0) }
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_START -> startEpoch++
+                Lifecycle.Event.ON_STOP -> report(VisibleConversation.None)
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            report(VisibleConversation.None)
+        }
+    }
+    LaunchedEffect(conversation, startEpoch) { report(conversation) }
+}
 
 /** The current [AppSettings], for screens that change how they draw. */
 val LocalAppSettings = compositionLocalOf { AppSettings() }
@@ -173,6 +212,7 @@ fun App(
     phoneQuestion: PhoneQuestion? = null,
     titleBar: TitleBar? = null,
     onSessionEnded: (gatewayUrl: String) -> Unit = {},
+    onVisibleConversation: (VisibleConversation) -> Unit = {},
 ) {
     // Nothing is drawn until the stored settings are read, so the first frame has the right theme.
     val settingsStore = koinInject<SettingsStore>()
@@ -207,12 +247,14 @@ fun App(
         ) {
             // The screens leave composition rather than sit under the cover, so their sheets and dialogs
             // (windows of their own) can't show over it. View models and drafts outlive this.
+            val reportVisible by rememberUpdatedState(onVisibleConversation)
+            LaunchedEffect(locked) { if (locked) reportVisible(VisibleConversation.None) }
             AppScreens(titleBar, zoom = if (isDesktop) settings.zoom / 100f else 1f) {
                 PlatformTextContextMenu {
                     if (locked) {
                         AppLockCover(onUnlock)
                     } else {
-                        Routes()
+                        Routes(onVisibleConversation = { reportVisible(it) })
                         PhoneQuestionDialog(phoneQuestion)
                     }
                 }
@@ -328,9 +370,10 @@ private fun callErrorText(error: CallError): String = when (error) {
 }
 
 @Composable
-private fun Routes() {
+private fun Routes(onVisibleConversation: (VisibleConversation) -> Unit = {}) {
     val app: AppViewModel = koinViewModel()
     val route by app.route.collectAsStateWithLifecycle()
+    LaunchedEffect(route !is Route.Chat) { if (route !is Route.Chat) onVisibleConversation(VisibleConversation.None) }
     val callError by app.callError.collectAsStateWithLifecycle()
     val openingCall by app.openingCall.collectAsStateWithLifecycle()
 
@@ -430,6 +473,7 @@ private fun Routes() {
                 Home(
                     r, app, onOpenGateways = { gatewaysOpen = true }, onRevealChat = ::revealChat, chat = chat,
                     openSettings = restoreAsked, onSettingsOpened = { restoreAsked = false }, onCloseBackup = backup::close,
+                    onVisibleConversation = onVisibleConversation,
                 )
             }
         }
@@ -528,6 +572,7 @@ private fun Home(
     openSettings: Boolean = false,
     onSettingsOpened: () -> Unit = {},
     onCloseBackup: () -> Unit = {},
+    onVisibleConversation: (VisibleConversation) -> Unit = {},
 ) {
     val chatState by chat.state.collectAsStateWithLifecycle()
     val untitled = stringResource(Res.string.app_untitled_session)
@@ -781,6 +826,25 @@ private fun Home(
     // Every id the open chat goes by (a bot's chat moves on after /compress), so it never counts as another.
     val openIds = setOfNotNull(openSessionId, route.target.storedSessionId, openBot?.canonicalSession?.id, openBot?.canonicalSession?.openId)
     LaunchedEffect(openIds) { others.setOpenChat(openIds) }
+    val chatLinks = koinInject<ChatLinks>()
+    val chatLink by chatLinks.pending.collectAsStateWithLifecycle()
+    val openingLink by app.openingLink.collectAsStateWithLifecycle()
+    val boundTarget by remember(chat) { chat.transcript.map { it.owner }.distinctUntilChanged() }.collectAsStateWithLifecycle(null)
+    val drawerCovering by remember { derivedStateOf { sidebar.drawerOver || (sidebar.isOpen && !sidebar.docked) } }
+    val pendingLink = chatLink != null || openingLink || roomLink != null || inboxLink != null || shownInboxLink != null
+    val visibleConversation = when {
+        !lifecycleState.isAtLeast(Lifecycle.State.STARTED) || settingsOpen || pluginUrl != null || editing != null || pageShown || drawerCovering || pendingLink ->
+            VisibleConversation.None
+        openRoom != null -> VisibleConversation.Room(openRoom!!.room.roomId)
+        desktopRoom != null -> VisibleConversation.None
+        else -> {
+            val boundSessionId = openSessionId.takeIf { boundTarget?.sameChatIdentity() == route.target.sameChatIdentity() }
+            val visibleChatIds = setOfNotNull(boundSessionId, route.target.storedSessionId, openBot?.canonicalSession?.id, openBot?.canonicalSession?.openId)
+            val botName = openBot?.name ?: route.target.bot?.name
+            VisibleConversation.Chat(visibleChatIds, botName)
+        }
+    }
+    ReportVisibleConversation(visibleConversation, onVisibleConversation)
     // Bot Chats are hidden sessions, so the chat list doesn't have them; the roster does, with what's unread.
     LaunchedEffect(roster.all, roster.unread) {
         others.setBotChats(
