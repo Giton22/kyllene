@@ -420,6 +420,9 @@ class ChatNotifications(
             .setCategory(NotificationCompat.CATEGORY_REMINDER)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setSubText(title)
+        if (storedSessionId != null) {
+            builder.addExtras(Bundle().apply { putString(EXTRA_OPEN_SESSION, storedSessionId) })
+        }
         // [quiet]: asked on a call from the watch. It waits here in case that call doesn't get it answered,
         // without a sound, and without showing on the watch over the call.
         if (quiet) builder.setSilent(true).setLocalOnly(true)
@@ -490,6 +493,17 @@ class ChatNotifications(
         manager.cancel(id, REQUEST_ID)
         alsoRings?.gone(id)
     }
+
+    /** Takes down this phone's notification and ringing for [id] when its chat is on screen, without marking it answered elsewhere. */
+    fun dismissRequest(id: String) {
+        stopRinging(id)
+        manager.cancel(id, REQUEST_ID)
+    }
+
+    /** Whether a notification or ringing call for request [id] is already up on this phone. */
+    fun isRequestActive(id: String): Boolean =
+        id in _ringing.value || runCatching { manager.activeNotifications }.getOrDefault(emptyList())
+            .any { it.id == REQUEST_ID && it.tag == id }
 
     /**
      * Rings for [request] like an incoming call: Answer opens its chat (unlocking first), Decline turns it into the
@@ -819,6 +833,10 @@ class ChatNotifications(
                 },
             )
             .setNumber(history.size)
+            .addExtras(Bundle().apply {
+                putString(EXTRA_OPEN_BOT, bot.name)
+                putString(EXTRA_OPEN_SESSION, storedSessionId)
+            })
             .setDeleteIntent(action(NotificationActionReceiver.ACTION_BOT_CLEARED, bot.name) { putExtra(NotificationActionReceiver.EXTRA_BOT, bot.name) })
             .addAction(
                 NotificationCompat.Action.Builder(
@@ -863,6 +881,11 @@ class ChatNotifications(
     /** The room's notification was swiped away: its stack starts over. */
     fun forgetRoom(roomId: String) {
         unreadRoomLines.remove(roomId)
+    }
+
+    fun cancelRoom(roomId: String) {
+        unreadRoomLines.remove(roomId)
+        manager.cancel(roomId, ROOM_ID)
     }
 
     /** Each room's lines shown in its notification, oldest first. */
@@ -999,18 +1022,30 @@ class ChatNotifications(
     /** [postFailure] with one of the app's own lines. */
     fun postFailure(tag: String?, id: Int, message: Int) = postFailure(tag, id, str(message))
 
-    /** Everything except the ongoing notification, once the user is looking at the app. */
-    fun cancelAttention() {
-        unreadBotMessages.clear()
-        unreadRoomLines.clear()
-        // A call stays: Herald starting behind its full screen isn't the user looking ([hangUp] is).
-        manager.activeNotifications.filter { it.id != WORKING_ID && it.id != VOICE_ID && it.id != READ_ALOUD_ID && it.id != CALL_ID }.forEach { manager.cancel(it.tag, it.id) }
-    }
-
-    /** Herald is in front: every call ringing is answered by looking, and posts no notification later. */
-    fun hangUp() {
-        // A call from the agent isn't about a chat on screen: it rings on, to be answered or declined.
-        _ringing.value.filterValues { it.agent == null }.keys.forEach(::stopRinging)
+    /**
+     * Takes down reply, bot, request and ringing-question notifications belonging to the chat on screen
+     * ([sessionIds], and [botName] when it is a bot chat). Agent-placed calls, notifications for other chats,
+     * hosted rooms, Inbox runs and ongoing services stay.
+     */
+    fun cancelChat(sessionIds: Set<String>, botName: String? = null) {
+        if (sessionIds.isEmpty() && botName == null) return
+        sessionIds.forEach(::cancelReply)
+        botName?.let(::cancelBot)
+        if (sessionIds.isNotEmpty()) {
+            _ringing.value.values
+                .filter { it.agent == null && it.storedSessionId in sessionIds }
+                .map { it.id }
+                .forEach(::stopRinging)
+        }
+        val active = runCatching { manager.activeNotifications }.getOrDefault(emptyList())
+        for (posted in active) {
+            val session = posted.notification.extras.getString(EXTRA_OPEN_SESSION) ?: continue
+            if (session !in sessionIds) continue
+            when (posted.id) {
+                REQUEST_ID -> posted.tag?.let(::dismissRequest)
+                BOT_ID -> posted.tag?.let(::cancelBot)
+            }
+        }
     }
 
     /** Tapping it opens Herald on [storedSessionId]'s chat, when the notification is about one. */

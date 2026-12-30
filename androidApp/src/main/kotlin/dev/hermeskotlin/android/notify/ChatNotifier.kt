@@ -10,6 +10,7 @@ import dev.hermeskotlin.core.connection.GatewayConnection
 import dev.hermeskotlin.core.phone.ringsForAnswers
 import dev.hermeskotlin.core.settings.AppSettings
 import dev.hermeskotlin.core.settings.SettingsStore
+import dev.hermeskotlin.ui.VisibleConversation
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -41,8 +42,8 @@ class ChatNotifier(
     private val liveUpdates: LiveUpdateNotifier,
     /** Something outside the open chat needs the connection now: the watch's turn ([WatchRelay.busy]). */
     private val outsideWork: StateFlow<Boolean> = MutableStateFlow(false),
+    private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
 ) {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val service get() = keeper.hold
 
     fun start() {
@@ -61,7 +62,18 @@ class ChatNotifier(
                 }
         }
         scope.launch {
-            visibility.visible.collect { visible -> if (visible) notifications.cancelAttention() }
+            combine(visibility.visible, visibility.conversation) { visible, shown ->
+                if (visible) shown else VisibleConversation.None
+            }.distinctUntilChanged().collect { shown ->
+                when (shown) {
+                    VisibleConversation.None -> Unit
+                    is VisibleConversation.Chat -> {
+                        val botName = shown.botName ?: shown.sessionIds.firstNotNullOfOrNull { bots.botWithChat(it)?.name }
+                        notifications.cancelChat(shown.sessionIds, botName)
+                    }
+                    is VisibleConversation.Room -> notifications.cancelRoom(shown.roomId)
+                }
+            }
         }
     }
 
@@ -72,10 +84,12 @@ class ChatNotifier(
         var turnStart: ChatState? = null
         var shown: Shown? = null
         try {
-            combine(session.state, visibility.visible, settings.settings, connection.state, outsideWork) { state, visible, stored, link, outside ->
-                Quad(state, visible, stored, link) to outside
-            }.collect { (quad, outside) ->
-                val (state, visible, stored, link) = quad
+            val sight = combine(visibility.visible, visibility.conversation, ::Pair)
+            combine(session.state, sight, settings.settings, connection.state, outsideWork) { state, (visible, conversation), stored, link, outside ->
+                Quad(state, visible, conversation, stored) to (link to outside)
+            }.collect { (quad, extra) ->
+                val (state, visible, conversation, stored) = quad
+                val (link, outside) = extra
                 val prefs = stored ?: AppSettings()
 
                 // Each change is a chance to start it: Android refuses while the app is in the background.
@@ -93,13 +107,19 @@ class ChatNotifier(
                     shown = now
                 }
 
-                // Only what was actually posted counts: a question that came in while Herald was in sight
-                // still needs its notification once Herald isn't. In sight, cancelAttention took them down.
-                if (visible) {
+                // Only what was actually posted counts: a question that came in while this chat was on screen
+                // still needs its notification once Herald leaves sight. Only when this chat is actually on screen
+                // are its request notifications taken down; opening the chat list or another chat leaves them up.
+                val chatVisible = visible && isSessionVisible(state, conversation)
+                if (chatVisible) {
+                    notified.forEach(notifications::dismissRequest)
                     notified.clear()
-                } else if (prefs.notifyRequests) {
+                } else if (!visible && prefs.notifyRequests) {
                     for (request in state.inputRequests) {
-                        if (request.id !in notified && notifications.postRequest(state.storedSessionId, state.title, request, prefs.ringsForAnswers, prefs.phoneRingsTalk)) {
+                        if (request.id in notified) continue
+                        if (notifications.isRequestActive(request.id)) {
+                            notified.add(request.id)
+                        } else if (notifications.postRequest(state.storedSessionId, state.title, request, prefs.ringsForAnswers, prefs.phoneRingsTalk)) {
                             notified.add(request.id)
                         }
                     }
@@ -132,8 +152,19 @@ class ChatNotifier(
                 previous = state
             }
         } finally {
-            notified.forEach(notifications::cancelRequest)
+            // Only clear this chat's request notifications when no chat is open any more (e.g. sign-out).
+            // Switching to another chat leaves this chat's unread notifications in the shade.
+            if (host.session.value == null) {
+                notified.forEach(notifications::cancelRequest)
+            }
         }
+    }
+
+    private fun isSessionVisible(state: ChatState, conversation: VisibleConversation): Boolean {
+        val chat = conversation as? VisibleConversation.Chat ?: return false
+        val storedId = state.storedSessionId
+        if (storedId != null) return storedId in chat.sessionIds
+        return chat.sessionIds.isEmpty() && chat.botName == null
     }
 
     private suspend fun keepConnected() {
@@ -154,7 +185,7 @@ class ChatNotifier(
     /** Notifications anywhere holds the ntfy stream, which needs the process alive between turns too. */
     private val AppSettings.keepsProcessUp: Boolean get() = pushAnywhere
 
-    private data class Quad(val state: ChatState, val visible: Boolean, val settings: AppSettings?, val link: ConnectionState)
+    private data class Quad(val state: ChatState, val visible: Boolean, val conversation: VisibleConversation, val settings: AppSettings?)
 
     /** What the ongoing notification says: it's posted again only when this changes. */
     private data class Shown(val link: KClass<*>, val push: Boolean)
