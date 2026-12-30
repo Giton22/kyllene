@@ -100,25 +100,30 @@ class ChatHost(
         }
         stashSideTasks()
         pruneFinishedTurnStarts(gateway)
-        closeOpen()
+        closeOpen(clear = false)
         val childScope = CoroutineScope(scope.coroutineContext + SupervisorJob(scope.coroutineContext[Job]))
         this.gateway = gateway
         this.profile = profile
         sessionScope = childScope
         active?.watchProfiles(this, watchedProfilesFor(gateway, profile))
         val key = storedSessionId?.let { Triple(gateway, profile, it) }
-        return ChatSession(
-            gateway, storedSessionId, title, connection, sessions, childScope, profile, risks, cwd = cwd, cache = cache,
-            sideTasks = key?.let(sideTasks::remove).orEmpty(), startInstruction = startInstruction, ownerVersion = _ownerVersion.value,
-            dismissedSideTaskIds = key?.let(dismissedSideTasks::remove).orEmpty(), active = active,
-            initialTurnStartedAtMillis = key?.let(runningTurnStarts::get),
-            replyThreadJournal = replyThreadJournal,
-        )
-            .also { chat ->
-                if (cache != null) childScope.launch { cache.indexChatFiles(gateway, profile, chat.state) }
-                chat.start()
-            }
-            .also { _session.value = it }
+        return try {
+            ChatSession(
+                gateway, storedSessionId, title, connection, sessions, childScope, profile, risks, cwd = cwd, cache = cache,
+                sideTasks = key?.let(sideTasks::remove).orEmpty(), startInstruction = startInstruction, ownerVersion = _ownerVersion.value,
+                dismissedSideTaskIds = key?.let(dismissedSideTasks::remove).orEmpty(), active = active,
+                initialTurnStartedAtMillis = key?.let(runningTurnStarts::get),
+                replyThreadJournal = replyThreadJournal,
+            )
+                .also { chat ->
+                    if (cache != null) childScope.launch { cache.indexChatFiles(gateway, profile, chat.state) }
+                    chat.start()
+                }
+                .also { _session.value = it }
+        } catch (t: Throwable) {
+            _session.value = null
+            throw t
+        }
     }
 
     fun chatFiles(gateway: GatewayUrl, profile: String?, id: String) = cache?.chatFiles(gateway, profile, id)
@@ -179,13 +184,13 @@ class ChatHost(
         runningTurnStarts.keys.forEach { (gw, prof, _) -> if (gw == gateway && prof != null) add(prof) }
     }
 
-    private fun closeOpen() {
+    private fun closeOpen(clear: Boolean = true) {
         _session.value?.stop()
         sessionScope?.cancel()
         sessionScope = null
         gateway = null
         profile = null
-        _session.value = null
+        if (clear) _session.value = null
     }
 
     private companion object {

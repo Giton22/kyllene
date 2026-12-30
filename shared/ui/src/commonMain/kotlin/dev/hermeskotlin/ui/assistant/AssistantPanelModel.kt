@@ -168,6 +168,39 @@ class AssistantPanelModel(
     private val _circledPart = MutableStateFlow<ScreenContext?>(null)
     val circledPart: StateFlow<ScreenContext?> = _circledPart.asStateFlow()
 
+    private class PendingSend(val session: ChatSession, val callUp: Int)
+
+    private data class SendingState(
+        val session: ChatSession? = null,
+        val callUp: Int = 0,
+        val active: List<PendingSend> = emptyList(),
+    ) {
+        val count: Int get() = active.count { it.session === session && it.callUp == callUp }
+    }
+
+    private val sendingState = MutableStateFlow(SendingState())
+
+    /**
+     * How many questions are on their way for the current call-up and chat: from the send until the gateway takes the
+     * prompt, through the wait for a circled part's cut or the screenshot. Nothing else says the panel is busy then,
+     * after dictation and before the turn.
+     */
+    @OptIn(ExperimentalForInheritanceCoroutinesApi::class)
+    val sending: StateFlow<Int> = object : StateFlow<Int> {
+        override val value: Int get() = sendingState.value.count
+        override val replayCache: List<Int> get() = listOf(value)
+        override suspend fun collect(collector: FlowCollector<Int>): Nothing {
+            var last: Int? = null
+            sendingState.collect {
+                val count = it.count
+                if (count != last) {
+                    last = count
+                    collector.emit(count)
+                }
+            }
+        }
+    }
+
     /** Counts call-ups, so what happens on each one (listening) happens again on the next. */
     private val _shows = MutableStateFlow(0)
     val shows: StateFlow<Int> = _shows.asStateFlow()
@@ -361,6 +394,7 @@ class AssistantPanelModel(
         circledFull = null
         val callUp = _screen.value.callUp + 1
         _screen.value = ScreenCapture(pending = listOf(expectText, expectScreenshot).count { it }, callUp = callUp)
+        sendingState.update { it.copy(callUp = callUp) }
         // With the assistant's screen settings off, Android still says the screen is coming and never sends it.
         scope.launch {
             delay(SCREEN_GIVE_UP_MS)
@@ -440,25 +474,40 @@ class AssistantPanelModel(
         voice.dismissDictationError()
         // Sent before its picture was cut: the question waits for the cut rather than going without it.
         val cutting = circledFull?.takeIf { it.first === circled }?.second
-        scope.launch {
-            val part = cutting?.await() ?: circled
-            val attachments = when {
-                part != null -> part.toAttachments()
-                wholeScreen -> awaitScreen().toAttachments()
-                else -> emptyList()
+        val callUp = _screen.value.callUp
+        val flight = PendingSend(session, callUp)
+        sendingState.update { it.copy(active = it.active + flight) }
+        // On completion rather than in a finally: a launch cancelled before it starts runs no finally.
+        scope.launch { sendNow(session, show, text, circled, wholeScreen, cutting, hideKeyboard) }
+            .invokeOnCompletion { sendingState.update { it.copy(active = it.active - flight) } }
+    }
+
+    private suspend fun sendNow(
+        session: ChatSession,
+        show: Int,
+        text: String,
+        circled: ScreenContext?,
+        wholeScreen: Boolean,
+        cutting: Deferred<ScreenContext>?,
+        hideKeyboard: () -> Unit,
+    ) {
+        val part = cutting?.await() ?: circled
+        val attachments = when {
+            part != null -> part.toAttachments()
+            wholeScreen -> awaitScreen().toAttachments()
+            else -> emptyList()
+        }
+        // What was shown alone still asks something.
+        val prompt = text.ifEmpty { if (circled != null) CIRCLED_PROMPT else if (attachments.isNotEmpty()) SCREEN_ONLY_PROMPT else return }
+        val sent = session.send(prompt, attachments)
+        // Not sent: the words go back where they were typed, and what was shown stays for the retry.
+        if (!sent && composer.text.isEmpty()) composer.setTextAndPlaceCursorAtEnd(text)
+        if (sent) {
+            if (session === _session.value && show == _shows.value && settings?.settings?.value?.hideKeyboardAfterSend == true) {
+                hideKeyboard()
             }
-            // What was shown alone still asks something.
-            val prompt = text.ifEmpty { if (circled != null) CIRCLED_PROMPT else if (attachments.isNotEmpty()) SCREEN_ONLY_PROMPT else return@launch }
-            val sent = session.send(prompt, attachments)
-            // Not sent: the words go back where they were typed, and what was shown stays for the retry.
-            if (!sent && composer.text.isEmpty()) composer.setTextAndPlaceCursorAtEnd(text)
-            if (sent) {
-                if (session === _session.value && show == _shows.value && settings?.settings?.value?.hideKeyboardAfterSend == true) {
-                    hideKeyboard()
-                }
-                _includeScreen.value = false
-                if (_circledPart.value.let { it === circled || it === part }) _circledPart.value = null
-            }
+            _includeScreen.value = false
+            if (_circledPart.value.let { it === circled || it === part }) _circledPart.value = null
         }
     }
 
@@ -561,10 +610,12 @@ class AssistantPanelModel(
         sessionScope?.cancel()
         val childScope = CoroutineScope(scope.coroutineContext + SupervisorJob(scope.coroutineContext[Job]))
         sessionScope = childScope
-        _session.value = ChatSession(
+        val next = ChatSession(
             saved.gatewayUrl, null, null, connection, sessions, childScope, profile,
             startInstruction = { settings?.startInstruction() },
         ).also { it.start() }
+        sendingState.update { it.copy(session = next) }
+        _session.value = next
     }
 
     /** The screen once the platform has handed it all over, or as much as came within a moment. */
