@@ -22,6 +22,7 @@ import androidx.core.content.edit
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.lifecycleScope
 import androidx.core.content.pm.ShortcutManagerCompat
+import dev.hermeskotlin.android.notify.AppVisibility
 import dev.hermeskotlin.android.notify.BotNotifier
 import dev.hermeskotlin.android.notify.BotShortcuts
 import dev.hermeskotlin.android.notify.ChatNotifications
@@ -72,6 +73,7 @@ class HeraldActivity : FragmentActivity() {
     private val appScope: CoroutineScope by inject()
     private val bots: BotNotifier by inject()
     private val notifications: ChatNotifications by inject()
+    private val visibility: AppVisibility by inject()
     private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
 
     private val app get() = application as HermesApplication
@@ -92,7 +94,7 @@ class HeraldActivity : FragmentActivity() {
         val lockOn = windowPrefs.getBoolean(KEY_APP_LOCK, false)
         // Switching the app icon restarts Herald in a new task: that's no fresh open, so it stays unlocked.
         appLock.onLaunch(lockOn, fresh = savedInstanceState == null && !AppIconRestart.take())
-        lockGate.hideFromRecents(lockOn)
+        followScreenshotSetting(window, settings.settings)
         promptOnResume = appLock.locked.value
         followAppLockSetting()
         askForNotificationsOnFirstTurn()
@@ -127,6 +129,7 @@ class HeraldActivity : FragmentActivity() {
                     locked = locked,
                     onUnlock = lockGate::ask,
                     phoneQuestion = question,
+                    onVisibleConversation = visibility::setConversation,
                 )
             }
         }
@@ -211,13 +214,12 @@ class HeraldActivity : FragmentActivity() {
         }
     }
 
-    /** Mirrors the App lock setting into the lock, the Recents privacy and the copy read at launch. */
+    /** Mirrors the App lock setting into the lock and the copy read at launch. */
     private fun followAppLockSetting() {
         lifecycleScope.launch {
             settings.settings.filterNotNull().map { it.appLock }.distinctUntilChanged().collect { on ->
                 windowPrefs.edit { putBoolean(KEY_APP_LOCK, on) }
                 appLock.setEnabled(on)
-                lockGate.hideFromRecents(on)
             }
         }
     }
@@ -234,8 +236,6 @@ class HeraldActivity : FragmentActivity() {
     override fun onResume() {
         super.onResume()
         resumed.value = true
-        // In front, so the user sees the chats: a call ringing for an answer is answered by looking.
-        notifications.hangUp()
         if (promptOnResume) {
             promptOnResume = false
             lockGate.ask()

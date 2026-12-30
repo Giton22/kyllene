@@ -45,6 +45,71 @@ class JsonRpcClientTest {
 
         val caps = transport.awaitSent { it["method"]?.jsonPrimitive?.str() == "client.capabilities" }
         assertEquals("true", caps["params"]!!.jsonObject["server_requests"]!!.jsonPrimitive.str())
+        val label = caps["params"]!!.jsonObject["client"]!!.jsonObject
+        assertEquals(ClientLabel.CLIENT_NAME, label["name"]!!.jsonPrimitive.str())
+        assertEquals(platformClientKind, label["kind"]!!.jsonPrimitive.str())
+        pump.cancel()
+    }
+
+    @Test
+    fun anInvalidHostVersionDoesNotInvalidateServerRequestRegistration() = runTest {
+        val transport = FakeTransport()
+        val client = JsonRpcClient(transport, clientLabel = ClientLabel(version = "dev build"))
+        val pump = launch { runCatching { client.run() } }
+        transport.push(FakeTransport.READY)
+        val caps = transport.awaitSent { it["method"]?.jsonPrimitive?.str() == "client.capabilities" }
+        val params = caps["params"]!!.jsonObject
+        assertEquals("true", params["server_requests"]!!.jsonPrimitive.str())
+        assertEquals(ClientLabel().toJson(), params["client"])
+        pump.cancel()
+    }
+
+    @Test
+    fun olderGatewaysStillGetServerRequestsWhenTheyRejectTheClientField() = runTest {
+        val transport = FakeTransport()
+        val client = JsonRpcClient(transport)
+        val pump = launch { runCatching { client.run() } }
+        transport.push(FakeTransport.READY)
+        val first = transport.awaitSent { it["method"]?.jsonPrimitive?.str() == "client.capabilities" }
+        val id = first["id"]
+        transport.push("""{"jsonrpc":"2.0","id":$id,"error":{"code":4000,"message":"invalid params for client.capabilities: client: Extra inputs are not permitted"}}""")
+        val retry = withTimeout(5_000) { transport.awaitSent { it["method"] == first["method"] && it["id"] != id } }
+        assertEquals(buildJsonObject { put("server_requests", true) }, retry["params"])
+        pump.cancel()
+    }
+
+    @Test
+    fun anOlderAuthorityRejectingClientKindKeepsTheSameCreationRequestId() = runTest {
+        val transport = FakeTransport()
+        val client = JsonRpcClient(transport)
+        val pump = launch { runCatching { client.run() } }
+        transport.push("""{"jsonrpc":"2.0","method":"event","params":{"type":"gateway.ready","payload":{"session_authority":true}}}""")
+        client.ready.await()
+        val params = buildJsonObject { put("client", ClientLabel().toJson()) }
+        val call = async { client.request("session.create", params) }
+        val first = transport.awaitSent { it["method"]?.jsonPrimitive?.str() == "session.create" }
+        val id = first["id"]
+        transport.push("""{"jsonrpc":"2.0","id":$id,"error":{"code":4001,"message":"invalid_params","data":{"reason":"invalid_params","fields":["client.kind"]}}}""")
+        val retry = withTimeout(5_000) { transport.awaitSent { it["method"] == first["method"] && it["id"] != id } }
+        assertTrue("request_id" in first["params"]!!.jsonObject)
+        assertEquals(first["params"]!!.jsonObject - "client", retry["params"]!!.jsonObject)
+        transport.push("""{"jsonrpc":"2.0","id":${retry["id"]},"result":{"session_id":"rt"}}""")
+        call.await()
+        pump.cancel()
+    }
+
+    @Test
+    fun unrelatedCreateErrorsAreNotRetried() = runTest {
+        val transport = FakeTransport()
+        val client = JsonRpcClient(transport)
+        val pump = launch { runCatching { client.run() } }
+        val call = async {
+            assertFailsWith<RpcException> { client.request("session.create", buildJsonObject { put("client", ClientLabel().toJson()) }) }
+        }
+        val sent = transport.awaitSent { true }
+        transport.push("""{"jsonrpc":"2.0","id":${sent["id"]},"error":{"code":4000,"message":"invalid params for session.create: model: Extra inputs are not permitted"}}""")
+        assertEquals(4000, call.await().code)
+        assertEquals(1, transport.sent.value.size)
         pump.cancel()
     }
 

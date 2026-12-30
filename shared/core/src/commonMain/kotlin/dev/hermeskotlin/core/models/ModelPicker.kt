@@ -12,11 +12,12 @@ data class PickerModel(val name: String, val variants: List<ModelOption>) {
     fun isStarred(starred: Collection<String>): Boolean = variants.any { it.starKey in starred }
 
     /**
-     * The provider a tap on the row picks: the one in use when this is the current model, else a starred one,
-     * else the most recently used one, else the first.
+     * Keep the provider in use when this row offers it, so a star or recent pick cannot switch providers.
+     * Otherwise prefer the current model, then a star, the most recent pick, or the first variant.
      */
     fun preferred(provider: String?, id: String?, starred: Collection<String>, recent: List<String>): ModelOption =
         variants.firstOrNull { it.id == id && (provider == null || it.provider == provider) }
+            ?: variants.firstOrNull { provider != null && it.provider == provider }
             ?: variants.firstOrNull { it.starKey in starred }
             ?: recent.firstNotNullOfOrNull { key -> variants.firstOrNull { it.starKey == key } }
             ?: variants.first()
@@ -70,8 +71,9 @@ fun ModelCatalog.offersAny(keys: Collection<String>): Boolean =
  * A query ranks models by how well their name or id matches: a name that starts with it first, then one with a
  * word that does, then one that has it anywhere. A query with digits also matches letters in order, so "op55"
  * finds Opus 5.5. Outside a provider's scope, typing the start of a provider's name also lists that provider's
- * other models, in a section of their own after the models that matched by name.
+ * other models, limited to that provider, in a section after the models that matched by name.
  * When [separateProviders] is true, each provider variant matches on its own.
+ * With an [activeProvider], keep other providers separate for models it doesn't offer.
  */
 fun ModelCatalog.pickerSections(
     query: String,
@@ -80,10 +82,19 @@ fun ModelCatalog.pickerSections(
     recent: List<String> = emptyList(),
     current: String? = null,
     separateProviders: Boolean = false,
+    activeProvider: String? = null,
 ): List<PickerSection> {
     val needle = query.trim()
     val slug = (scope as? PickerScope.Provider)?.slug
-    val models = if (separateProviders && slug == null) providers.flatMap { pickerModels(it.slug) } else pickerModels(slug)
+    val models = when {
+        slug != null -> pickerModels(slug)
+        separateProviders -> providers.flatMap { pickerModels(it.slug) }
+        activeProvider == null -> pickerModels()
+        else -> pickerModels().flatMap { row ->
+            if (row.variants.size == 1 || row.variants.any { it.provider == activeProvider }) listOf(row)
+            else row.variants.map { row.copy(variants = listOf(it)) }
+        }
+    }
     val sections = when {
         needle.isNotEmpty() -> search(needle, models, acrossProviders = slug == null)
         scope == PickerScope.Yours -> {
@@ -116,10 +127,13 @@ private fun ModelCatalog.search(needle: String, models: List<PickerModel>, acros
     val hits = scored.sortedByDescending { it.second }.map { it.first }
     val fromProviders = mutableListOf<PickerSection>()
     if (namedProviders.isNotEmpty()) {
-        val shown = hits.toMutableSet()
+        val shown = hits.toSet()
         namedProviders.forEach { provider ->
-            val rows = models.filter { m -> m !in shown && m.variants.any { it.provider == provider.slug } }
-            shown += rows
+            val rows = models.mapNotNull { row ->
+                if (row in shown) return@mapNotNull null
+                val option = row.variants.firstOrNull { it.provider == provider.slug } ?: return@mapNotNull null
+                row.copy(variants = listOf(option))
+            }
             fromProviders += PickerSection("From ${displayProviderName(provider.slug, provider.name)}", rows)
         }
     }

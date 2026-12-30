@@ -33,6 +33,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import io.ktor.client.request.header
 import dev.hermeskotlin.core.gateway.CF_ACCESS_CLIENT_ID
+import dev.hermeskotlin.core.gateway.PANGOLIN_ACCESS_TOKEN_ID
 import kotlin.test.assertNull
 
 class GatewayFailureTest {
@@ -102,6 +103,14 @@ class GatewayFailureTest {
         for (secret in listOf("SECRET-TICKET", "SECRET-TOKEN", "SECRET-BARE", "pw@", "/api/ws")) assertFalse(secret in shown, "$secret in $shown")
         assertEquals("Failed to connect to home.example.ts.net (192.168.1.20 ticket=…", shown)
         assertEquals("Connection refused", redactedError("Connection refused"))
+
+        val headerErrors = listOf(
+            "Header value 'TOP-SECRET-VALUE\nline2' contains illegal character '\\n' (code 10)",
+            "Unexpected char 0x0a at 10 in P-Access-Token value: TOP-SECRET-VALUE",
+        )
+        for (err in headerErrors) {
+            assertFalse("TOP-SECRET-VALUE" in redactedError(err), "secret leaked in ${redactedError(err)}")
+        }
     }
 
     private suspend fun call(engine: MockEngine) = apiCall { createHttpClient(engine).get("https://home.example.ts.net/api/status") }
@@ -136,5 +145,17 @@ class GatewayFailureTest {
         // A 403 from Hermes itself says no more than its status.
         val hermes = call(MockEngine { respond("""{"detail":"Invalid host header"}""", HttpStatusCode.Forbidden, headersOf(HttpHeaders.ContentType, "application/json")) })
         assertNull(assertIs<ApiResult.Failed>(hermes).failure)
+    }
+
+    @Test
+    fun pangolinRedirectWithTokenSaysPangolinAccessBlocked() = runTest {
+        val redirect = headersOf(HttpHeaders.Location, "https://pangolin.example.com/auth")
+        val engine = MockEngine { respond("", HttpStatusCode.Found, redirect) }
+        val without = assertIs<ApiResult.Failed>(call(engine))
+        assertNull(without.failure)
+        val with = apiCall {
+            createHttpClient(engine).get("https://home.example.ts.net/api/status") { header(PANGOLIN_ACCESS_TOKEN_ID, "p-id") }
+        }
+        assertEquals(GatewayFailure.PangolinAccessBlocked(302), assertIs<ApiResult.Failed>(with).failure)
     }
 }

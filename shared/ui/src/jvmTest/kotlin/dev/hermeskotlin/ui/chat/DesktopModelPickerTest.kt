@@ -18,6 +18,7 @@ import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -178,5 +179,32 @@ class DesktopModelPickerTest {
 
         search.performKeyInput { pressKey(Key.Escape) }
         onNodeWithContentDescription("Reasoning effort").assertIsDisplayed()
+    }
+
+    @Test
+    fun aMissingProviderLeavesExplicitChoicesInsteadOfAnImplicitSwitch() = runComposeUiTest {
+        val nous = ModelOption("anthropic/claude-opus-5.5", "nous")
+        val paid = nous.copy(provider = "openrouter")
+        val catalog = ModelCatalog(listOf(
+            ModelProvider("nous", "Nous Portal", listOf(nous)),
+            ModelProvider("openrouter", "OpenRouter", listOf(paid)),
+        ))
+        val picks = mutableListOf<ModelOption>()
+        val settings = AppSettings(starredModels = listOf("gone/${nous.id}"), recentModels = listOf(paid.starKey))
+        setContent {
+            HermesTheme(ColorScheme.Dark) {
+                CompositionLocalProvider(LocalDesktopLayout provides true, LocalAppSettings provides settings) {
+                    ModelSheet(
+                        visible = true, onDismiss = {}, state = ChatState(model = "other", provider = "gone"),
+                        picker = ModelPickerState(catalog), onRefresh = {}, onSelectModel = { picks += it },
+                        onSelectEffort = {}, onFast = {}, onSettings = {}, modelOnly = true,
+                    )
+                }
+            }
+        }
+        val opus = hasText(displayModelName(paid.id))
+        onNode(opus and hasText("Nous Portal")).assertDoesNotExist()
+        onNode(opus and hasText("OpenRouter")).assertIsDisplayed().performClick()
+        runOnIdle { assertEquals(listOf(paid), picks) }
     }
 }

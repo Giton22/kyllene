@@ -19,7 +19,7 @@ jobs:
   # Split across parallel runners so R8 minification, Android Lint, and unit tests don't contend for the same
   # runner and JVM heap. The `build` gate job below keeps the required status check name unchanged.
   test:
-    runs-on: namespace-profile-linux-x64
+    runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       # Pinned to commits, not tags, so a moved tag can't change what runs here.
@@ -41,14 +41,14 @@ jobs:
       - name: Test and debug builds
         run: >
           ./gradlew --no-daemon --continue
-          -Dorg.gradle.jvmargs="-Xmx6g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8"
-          -Dkotlin.daemon.jvmargs="-Xmx3g"
+          -Dorg.gradle.jvmargs="-Xmx4g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8"
+          -Dkotlin.daemon.jvmargs="-Xmx2g"
           :shared:core:testAndroidHostTest :shared:designsystem:testAndroidHostTest :shared:ui:testAndroidHostTest :shared:wearlink:testAndroidHostTest
           :androidApp:testFullDebugUnitTest :androidApp:testFossDebugUnitTest :androidApp:assembleFullDebug :androidApp:assembleFossDebug
           :wearApp:testDebugUnitTest :wearApp:assembleDebug
 
   lint:
-    runs-on: namespace-profile-linux-x64
+    runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -68,8 +68,8 @@ jobs:
       - name: Lint
         run: >
           ./gradlew --no-daemon --continue
-          -Dorg.gradle.jvmargs="-Xmx6g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8"
-          -Dkotlin.daemon.jvmargs="-Xmx3g"
+          -Dorg.gradle.jvmargs="-Xmx5g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8"
+          -Dkotlin.daemon.jvmargs="-Xmx2g"
           :androidApp:lintFullDebug :androidApp:lintFossDebug :wearApp:lintDebug
 
       - name: Lint report
@@ -84,7 +84,7 @@ jobs:
           if-no-files-found: ignore
 
   dev-apk:
-    runs-on: namespace-profile-linux-x64
+    runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -105,8 +105,8 @@ jobs:
       - name: Build dev APKs (R8)
         run: >
           ./gradlew --no-daemon
-          -Dorg.gradle.jvmargs="-Xmx6g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8"
-          -Dkotlin.daemon.jvmargs="-Xmx3g"
+          -Dorg.gradle.jvmargs="-Xmx5g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8"
+          -Dkotlin.daemon.jvmargs="-Xmx2g"
           :androidApp:assembleFullDev :androidApp:assembleFossDev
 
       # WebRTC's native code looks up org.jni_zero classes by name. If R8 renames them, live voice aborts in

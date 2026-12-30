@@ -1,6 +1,7 @@
 package dev.hermeskotlin.ui.assistant
 
 import dev.hermeskotlin.ui.ReleaseFocusWhenKeyboardPutAway
+import dev.hermeskotlin.ui.hideKeyboardOnSend
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -40,6 +41,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -73,7 +75,9 @@ import com.composeunstyled.theme.Theme
 import dev.hermeskotlin.core.chat.ChatMessage
 import dev.hermeskotlin.core.chat.ChatState
 import dev.hermeskotlin.core.chat.InputRequest
+import dev.hermeskotlin.core.chat.InstallState
 import dev.hermeskotlin.core.connection.ConnectionState
+import dev.hermeskotlin.core.gateway.GatewayUrl
 import dev.hermeskotlin.core.settings.SettingsStore
 import dev.hermeskotlin.core.settings.ThemeMode
 import dev.hermeskotlin.designsystem.AccentPalette
@@ -125,6 +129,7 @@ import dev.hermeskotlin.designsystem.components.commitComposingOnEnter
 import dev.hermeskotlin.ui.chat.DictationButton
 import dev.hermeskotlin.ui.chat.DockShadow
 import dev.hermeskotlin.ui.chat.InputRequestPanel
+import dev.hermeskotlin.ui.KeepScreenOn
 import dev.hermeskotlin.ui.chat.ProvideReplySpeaker
 import dev.hermeskotlin.ui.chat.ReplyHeader
 import dev.hermeskotlin.ui.chat.SendButton
@@ -142,6 +147,7 @@ import dev.hermeskotlin.ui.components.ProvideAppWords
 import dev.hermeskotlin.ui.voice.DictationState
 import dev.hermeskotlin.ui.voice.briefError
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.delay
 import kotlinx.serialization.json.JsonObject
 import org.koin.compose.koinInject
 
@@ -174,7 +180,7 @@ fun AssistantPanel(
     }
     val density = LocalDensity.current
     val palette = AccentPalette.named(settings.accent)
-    hermesTheme(palette)(scheme) {
+    hermesTheme(palette, settings.fontFamily)(scheme) {
         CompositionLocalProvider(
             LocalAccentPalette provides palette,
             LocalAppSettings provides settings,
@@ -233,15 +239,46 @@ internal data class AssistantCardState(
     val includeScreen: Boolean = false,
     val circled: ScreenContext? = null,
     val dictation: DictationState = DictationState(),
+    val shows: Int = 0,
 )
+
+/**
+ * Over the lock screen, Android puts the screen out five seconds after the key press, and the panel with it: what was
+ * being said is lost. The screen stays on while the panel listens, and when the panel is ready on its chat's gateway:
+ * while a question is on its way ([sending], which covers the wait for a picture and for the gateway to take the
+ * prompt), and while the answer is being written. It goes back to the normal timeout while the turn waits on the
+ * person (an approval, a question, or a connection request), and when the connection is gone or on another gateway,
+ * which can leave a turn marked running.
+ */
+internal fun holdsScreen(
+    phase: AssistantPhase,
+    listening: Boolean,
+    sending: Boolean,
+    chat: ChatState,
+    sessionGateway: GatewayUrl?,
+    connection: ConnectionState,
+): Boolean =
+    listening || phase == AssistantPhase.Ready &&
+        sessionGateway != null &&
+        connection is ConnectionState.Connected &&
+        connection.gateway == sessionGateway &&
+        (sending || chat.running && !chat.waitingOnPerson())
+
+private fun ChatState.waitingOnPerson(): Boolean =
+    inputRequests.isNotEmpty() || connectionRequest?.let { request ->
+        request.sending == null &&
+            request.installs.none { it.state == InstallState.Installing } &&
+            request.installs.any { it.state == InstallState.Pending || it.state == InstallState.Failed || it.browser != null }
+    } == true
 
 /** What the card does: [AssistantPanelModel]'s calls, or nothing in a preview. */
 internal interface AssistantActions {
     val composer: TextFieldState
-    fun send()
+    fun send(hideKeyboard: () -> Unit)
     fun stop()
     fun answer(request: InputRequest, result: JsonObject)
-    fun toggleDictation()
+    fun claimListening(show: Int): Boolean
+    fun toggleDictation(hideKeyboard: () -> Unit)
     fun setIncludeScreen(include: Boolean)
     fun startCircling()
     fun dropCircled()
@@ -266,20 +303,17 @@ private fun Card(
     val dictation by model.voice.dictation.collectAsState()
     val shows by model.shows.collectAsState()
     val speaker by model.speaker.collectAsState()
+    val sending by model.sending.collectAsState()
+    KeepScreenOn(holdsScreen(phase, dictation.active, sending > 0, chat, session?.gateway, connection))
 
-    // Calling the assistant up is asking to talk: listen straight away, on every call-up, when the app may.
-    if (phase == AssistantPhase.Ready) {
-        LaunchedEffect(model, shows, microphoneAllowed) {
-            if (microphoneAllowed && !chat.hasConversation && !dictation.active && model.claimListening(shows)) model.toggleDictation()
-        }
-    }
     val actions = remember(model) {
         object : AssistantActions {
             override val composer get() = model.composer
-            override fun send() = model.send()
+            override fun send(hideKeyboard: () -> Unit) = model.send(hideKeyboard)
             override fun stop() = model.stop()
             override fun answer(request: InputRequest, result: JsonObject) = model.answer(request, result)
-            override fun toggleDictation() = model.toggleDictation()
+            override fun claimListening(show: Int) = model.claimListening(show)
+            override fun toggleDictation(hideKeyboard: () -> Unit) = model.toggleDictation(hideKeyboard)
             override fun setIncludeScreen(include: Boolean) = model.setIncludeScreen(include)
             override fun startCircling() = model.startCircling()
             override fun dropCircled() = model.dropCircled()
@@ -289,7 +323,7 @@ private fun Card(
     ProvideReplySpeaker(speaker) {
         AssistantCard(
             state = AssistantCardState(
-                phase, chat, connection is ConnectionState.Connected, connectionLabel(connection), screen, includeScreen, circled, dictation,
+                phase, chat, connection is ConnectionState.Connected, connectionLabel(connection), screen, includeScreen, circled, dictation, shows,
             ),
             actions = actions,
             microphoneAllowed = microphoneAllowed,
@@ -350,7 +384,14 @@ internal fun AssistantCard(
                 onClose = onClose,
             )
             when (state.phase) {
-                AssistantPhase.Loading -> Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) { Spinner() }
+                AssistantPhase.Loading -> Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
+                    // A call-up reads the saved pick, which takes a moment: the spinner only for a wait long enough to see.
+                    val shown by produceState(false) {
+                        delay(SPINNER_DELAY_MS)
+                        value = true
+                    }
+                    if (shown) Spinner() else Spacer(Modifier.size(20.dp))
+                }
                 AssistantPhase.SignedOut -> SignedOut(onSignIn)
                 AssistantPhase.Ready -> Ready(state, actions, connected, microphoneAllowed, onAllowMicrophone, onOpenScreenSettings)
             }
@@ -508,6 +549,13 @@ private fun Composer(
     var focused by remember { mutableStateOf(false) }
     // As in the chat: a focused field also lights the edge.
     ReleaseFocusWhenKeyboardPutAway(focused)
+    val hideKeyboard = hideKeyboardOnSend { focused && actions.composer.text.isEmpty() }
+    // Start listening with this composer's lifetime, only once per call-up even after circling.
+    LaunchedEffect(actions, state.shows, canDictate) {
+        if (canDictate && !chat.hasConversation && !dictation.active && actions.claimListening(state.shows)) {
+            actions.toggleDictation(hideKeyboard)
+        }
+    }
     val tray: (@Composable () -> Unit)? = when {
         circled != null -> { { CircledChip(circled, onCircleAgain = actions::startCircling, onRemove = actions::dropCircled) } }
         !chat.hasConversation && screen.missed -> { { ScreenUnavailable(onOpenScreenSettings) } }
@@ -566,7 +614,7 @@ private fun Composer(
             }
             Spacer(Modifier.weight(1f))
             if (canDictate) {
-                DictationButton(dictation, onClick = actions::toggleDictation, enabled = !chat.running || dictation.active)
+                DictationButton(dictation, onClick = { actions.toggleDictation(hideKeyboard) }, enabled = !chat.running || dictation.active)
             } else {
                 DictationButton(dictation, onClick = onAllowMicrophone, enabled = true)
             }
@@ -574,7 +622,7 @@ private fun Composer(
                 SendButton(SendIcon.Stop, onClick = actions::stop, enabled = connected)
             } else {
                 // Something shown is sendable alone: it asks "What's this?" or about the screen.
-                SendButton(SendIcon.Send, onClick = actions::send, enabled = connected && (hasText || circled != null || includeScreen))
+                SendButton(SendIcon.Send, onClick = { actions.send(hideKeyboard) }, enabled = connected && (hasText || circled != null || includeScreen))
             }
         }
     }
@@ -704,3 +752,6 @@ private fun CircledChip(part: ScreenContext, onCircleAgain: () -> Unit, onRemove
         IconButton(Lucide.X, contentDescription = stringResource(Res.string.assistant_remove_circled), onClick = onRemove)
     }
 }
+
+/** How long Loading waits before it shows its spinner: a call-up's read of the saved pick is usually done by then. */
+private const val SPINNER_DELAY_MS = 400L

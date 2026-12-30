@@ -1,5 +1,6 @@
 package dev.hermeskotlin.core.sessions
 
+import dev.hermeskotlin.core.chat.visiblePromptSnippet
 import dev.hermeskotlin.core.gateway.GatewayUrl
 import dev.hermeskotlin.core.network.ApiResult
 import dev.hermeskotlin.core.network.HermesJson
@@ -78,6 +79,7 @@ class SessionsApi(private val client: HttpClient) {
             profile?.let { parameter("profile", it) }
             parameter("limit", limit.coerceIn(1, 100))
             parameter("offset", offset)
+            if (filter.minMessages > 0) parameter("min_messages", filter.minMessages)
             parameter("archived", filter.archived.wire)
             parameter("order", "recent")
             filter.source?.let { parameter("source", it) }
@@ -100,7 +102,7 @@ class SessionsApi(private val client: HttpClient) {
     }.map { response ->
         response.body<SearchResponse>().results
             .distinctBy { it.id }
-            .map { it.copy(snippet = it.snippet?.stripMatchMarkers()) }
+            .map { it.copy(snippet = it.snippet?.stripMatchMarkers()?.visiblePromptSnippet()) }
     }
 
     /**
@@ -114,13 +116,15 @@ class SessionsApi(private val client: HttpClient) {
         profile: String? = null,
         offset: Int = 0,
         inlineImages: Boolean = true,
+        /** Rows a compression archived too, as a transcript shows them; false for only what the model still holds. */
+        includeCompacted: Boolean = true,
     ): ApiResult<SessionMessagesPage> = apiCall {
         client.get(url.resolve("api/sessions/${sessionId.encodeURLPathPart()}/messages")) {
             profile?.let { parameter("profile", it) }
             parameter("limit", limit)
             if (offset > 0) parameter("offset", offset)
             parameter("order", "latest")
-            parameter("include_compacted", true)
+            parameter("include_compacted", includeCompacted)
             if (!inlineImages) parameter("inline_images", false)
         }
     }.map { it.body<SessionMessagesPage>() }

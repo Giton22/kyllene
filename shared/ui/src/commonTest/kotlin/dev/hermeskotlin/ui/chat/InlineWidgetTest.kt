@@ -32,8 +32,14 @@ class InlineWidgetTest {
         assertEquals(GatewayFile("/tmp/chart.HTML"), widgetFile(item("/tmp/chart.HTML")))
         assertEquals(GatewayFile("~/chart.htm"), widgetFile(item("~/chart.htm")))
         assertEquals(GatewayFile("/tmp/chart.html"), widgetFile(item("file:///tmp/chart.html")))
+        assertEquals(GatewayFile("E:/work/chart.html"), widgetFile(item("E:/work/chart.html")))
+        assertEquals(GatewayFile("e:/work/chart.htm"), widgetFile(item("e:/work/chart.htm")))
+        assertEquals(GatewayFile("E:/work/chart.html"), widgetFile(item("E:\\work\\chart.html")))
+        assertEquals(GatewayFile("//server/share/chart.html"), widgetFile(item("\\\\server\\share\\chart.html")))
+        assertEquals(GatewayFile("E:/work/chart.html"), widgetFile(item("file:///E:/work/chart.html")))
         assertNull(widgetFile(item("/tmp/chart.html", preview = false)))
-        listOf("https://example.com/a.html", "data:text/html,a", "//example.com/a.html", "chart.html", "/tmp/a.pdf").forEach {
+        assertNull(widgetFile(item("E:/work/chart.html", preview = false)))
+        listOf("https://example.com/a.html", "data:text/html,a", "//example.com/a.html", "chart.html", "e:chart.html", "/tmp/a.pdf", "E:/work/a.pdf").forEach {
             assertNull(widgetFile(item(it)), it)
         }
     }

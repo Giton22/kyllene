@@ -27,7 +27,10 @@ import androidx.core.content.ContextCompat
 import androidx.core.net.toUri
 import dev.hermeskotlin.android.HeraldActivity
 import dev.hermeskotlin.android.R
+import dev.hermeskotlin.core.chat.extractReplyMedia
+import dev.hermeskotlin.core.chat.findReplyLead
 import dev.hermeskotlin.core.chat.replyTextOrNull
+import dev.hermeskotlin.core.chat.stripGeneratedImageCacheEchoes
 import dev.hermeskotlin.core.chat.ApprovalChoice
 import dev.hermeskotlin.core.chat.InputRequest
 import dev.hermeskotlin.core.chat.choicesAway
@@ -417,6 +420,9 @@ class ChatNotifications(
             .setCategory(NotificationCompat.CATEGORY_REMINDER)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setSubText(title)
+        if (storedSessionId != null) {
+            builder.addExtras(Bundle().apply { putString(EXTRA_OPEN_SESSION, storedSessionId) })
+        }
         // [quiet]: asked on a call from the watch. It waits here in case that call doesn't get it answered,
         // without a sound, and without showing on the watch over the call.
         if (quiet) builder.setSilent(true).setLocalOnly(true)
@@ -487,6 +493,17 @@ class ChatNotifications(
         manager.cancel(id, REQUEST_ID)
         alsoRings?.gone(id)
     }
+
+    /** Takes down this phone's notification and ringing for [id] when its chat is on screen, without marking it answered elsewhere. */
+    fun dismissRequest(id: String) {
+        stopRinging(id)
+        manager.cancel(id, REQUEST_ID)
+    }
+
+    /** Whether a notification or ringing call for request [id] is already up on this phone. */
+    fun isRequestActive(id: String): Boolean =
+        id in _ringing.value || runCatching { manager.activeNotifications }.getOrDefault(emptyList())
+            .any { it.id == REQUEST_ID && it.tag == id }
 
     /**
      * Rings for [request] like an incoming call: Answer opens its chat (unlocking first), Decline turns it into the
@@ -746,7 +763,7 @@ class ChatNotifications(
             .setContentTitle(
                 if (failed) str(R.string.notification_turn_failed) else title?.takeIf { it.isNotBlank() } ?: str(R.string.notification_hermes_replied),
             )
-            .setContentText(preview)
+            .setContentText(if (failed) preview else text.replyLead(preview) ?: preview)
             .setStyle(NotificationCompat.BigTextStyle().bigText(preview))
             .addAction(
                 NotificationCompat.Action.Builder(
@@ -790,8 +807,14 @@ class ChatNotifications(
         val shortcut = BotShortcuts.push(context, bot, picture)
         val person = BotShortcuts.person(bot, picture)
         val me = Person.Builder().setName(str(R.string.notification_you)).build()
-        // Messages stack like a messaging app's until the bot's notification is opened or cleared.
-        val history = (unreadBotMessages[bot.name].orEmpty() + (preview to System.currentTimeMillis())).takeLast(MAX_STACKED)
+        // MessagingStyle uses the same message collapsed and expanded. Keep the reply after
+        // its result, and pair on the original opening above since push can truncate the end.
+        val lead = text.replyLead(preview)
+        val message = if (lead == null || preview.lineSequence().first() == lead) preview else {
+            val body = preview.removeSuffix("\n$lead").trimEnd()
+            "$lead\n\n$body".take(MAX_PREVIEW).dropLastWhile { it.isHighSurrogate() }
+        }
+        val history = (unreadBotMessages[bot.name].orEmpty() + (message to System.currentTimeMillis())).takeLast(MAX_STACKED)
         unreadBotMessages[bot.name] = history
         val input = RemoteInput.Builder(NotificationActionReceiver.KEY_TEXT).setLabel(str(R.string.notification_message_bot, bot.label)).build()
         val notification = NotificationCompat.Builder(context, CHANNEL_BOTS)
@@ -810,6 +833,10 @@ class ChatNotifications(
                 },
             )
             .setNumber(history.size)
+            .addExtras(Bundle().apply {
+                putString(EXTRA_OPEN_BOT, bot.name)
+                putString(EXTRA_OPEN_SESSION, storedSessionId)
+            })
             .setDeleteIntent(action(NotificationActionReceiver.ACTION_BOT_CLEARED, bot.name) { putExtra(NotificationActionReceiver.EXTRA_BOT, bot.name) })
             .addAction(
                 NotificationCompat.Action.Builder(
@@ -854,6 +881,11 @@ class ChatNotifications(
     /** The room's notification was swiped away: its stack starts over. */
     fun forgetRoom(roomId: String) {
         unreadRoomLines.remove(roomId)
+    }
+
+    fun cancelRoom(roomId: String) {
+        unreadRoomLines.remove(roomId)
+        manager.cancel(roomId, ROOM_ID)
     }
 
     /** Each room's lines shown in its notification, oldest first. */
@@ -990,18 +1022,30 @@ class ChatNotifications(
     /** [postFailure] with one of the app's own lines. */
     fun postFailure(tag: String?, id: Int, message: Int) = postFailure(tag, id, str(message))
 
-    /** Everything except the ongoing notification, once the user is looking at the app. */
-    fun cancelAttention() {
-        unreadBotMessages.clear()
-        unreadRoomLines.clear()
-        // A call stays: Herald starting behind its full screen isn't the user looking ([hangUp] is).
-        manager.activeNotifications.filter { it.id != WORKING_ID && it.id != VOICE_ID && it.id != READ_ALOUD_ID && it.id != CALL_ID }.forEach { manager.cancel(it.tag, it.id) }
-    }
-
-    /** Herald is in front: every call ringing is answered by looking, and posts no notification later. */
-    fun hangUp() {
-        // A call from the agent isn't about a chat on screen: it rings on, to be answered or declined.
-        _ringing.value.filterValues { it.agent == null }.keys.forEach(::stopRinging)
+    /**
+     * Takes down reply, bot, request and ringing-question notifications belonging to the chat on screen
+     * ([sessionIds], and [botName] when it is a bot chat). Agent-placed calls, notifications for other chats,
+     * hosted rooms, Inbox runs and ongoing services stay.
+     */
+    fun cancelChat(sessionIds: Set<String>, botName: String? = null) {
+        if (sessionIds.isEmpty() && botName == null) return
+        sessionIds.forEach(::cancelReply)
+        botName?.let(::cancelBot)
+        if (sessionIds.isNotEmpty()) {
+            _ringing.value.values
+                .filter { it.agent == null && it.storedSessionId in sessionIds }
+                .map { it.id }
+                .forEach(::stopRinging)
+        }
+        val active = runCatching { manager.activeNotifications }.getOrDefault(emptyList())
+        for (posted in active) {
+            val session = posted.notification.extras.getString(EXTRA_OPEN_SESSION) ?: continue
+            if (session !in sessionIds) continue
+            when (posted.id) {
+                REQUEST_ID -> posted.tag?.let(::dismissRequest)
+                BOT_ID -> posted.tag?.let(::cancelBot)
+            }
+        }
     }
 
     /** Tapping it opens Herald on [storedSessionId]'s chat, when the notification is about one. */
@@ -1113,12 +1157,23 @@ private val ApprovalChoice.label: Int
 /** A Markdown picture, `![caption](url)`. */
 private val MARKDOWN_IMAGE = Regex("!\\[[^]]*]\\([^)]+\\)")
 
+private const val COMPACT_LIMIT = 200
+private val MARKDOWN_LINK = Regex("!?\\[([^]]*)]\\([^)]*\\)")
+
+/** A later paragraph can give the result of a long turn. Inspect fences before flattening the Markdown. */
+private fun String.replyLead(preview: String): String? {
+    if (preview.length <= COMPACT_LIMIT) return null
+    val text = stripGeneratedImageCacheEchoes(extractReplyMedia(this).first).trim()
+    if (text.isEmpty()) return null
+    return findReplyLead(text, COMPACT_LIMIT, format = String::toPlainText)
+}
+
 /** Markdown reads badly in the shade; keep the words, drop the markup. */
 internal fun String.toPlainText(): String = this
     .replace(Regex("```[^\\n]*\\n?"), "")
     .replace(Regex("(?m)^#{1,6}\\s+"), "")
     .replace(Regex("(\\*\\*|__)(.+?)\\1"), "$2")
     .replace(Regex("`([^`]+)`"), "$1")
-    .replace(Regex("!?\\[([^]]*)]\\([^)]*\\)"), "$1")
+    .replace(MARKDOWN_LINK, "$1")
     .replace(Regex("\\n{3,}"), "\n\n")
     .trim()

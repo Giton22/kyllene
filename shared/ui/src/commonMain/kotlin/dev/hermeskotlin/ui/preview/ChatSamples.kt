@@ -16,6 +16,7 @@ import dev.hermeskotlin.core.profiles.Profile
 import dev.hermeskotlin.core.threads.ChatThread
 import dev.hermeskotlin.core.chat.ChatState
 import dev.hermeskotlin.core.chat.DelegatedTask
+import dev.hermeskotlin.core.chat.ConnectionRequest
 import dev.hermeskotlin.core.chat.InputRequest
 import dev.hermeskotlin.core.chat.SendCheck
 import dev.hermeskotlin.core.chat.Subagent
@@ -522,16 +523,17 @@ internal class PreviewChatActions(
     private val mediaLoader: suspend (String) -> ByteArray? = { null },
 ) : ChatActions {
     override val composer = TextFieldState(text)
-    override fun send(mode: RunningSend?) = Unit
+    override fun send(mode: RunningSend?, hideKeyboard: () -> Unit) = Unit
     override fun interrupt() = Unit
     override fun removeAttachment(id: String) = Unit
     override fun addComment(source: CommentSource, anchor: SelectionAnchor) = 0L
     override fun removeComment(id: Long) = Unit
     override fun explain(source: CommentSource, anchor: SelectionAnchor) = Unit
     override fun askAside(source: CommentSource, anchor: SelectionAnchor) = Unit
+    override fun answerConnection(request: ConnectionRequest, name: String?, allow: Boolean, values: Map<String, String>) = Unit
     override fun answer(request: InputRequest, result: JsonObject) = Unit
     override fun pickSuggestion(suggestion: SlashSuggestion) = Unit
-    override suspend fun loadMedia(source: String): ByteArray? = mediaLoader(source)
+    override suspend fun loadMedia(source: String, scope: String?): ByteArray? = mediaLoader(source)
     override fun stopSubagent(subagentId: String) = Unit
     override fun editLastPrompt(key: String) = Unit
     override fun branchFrom(key: String) = Unit
@@ -541,6 +543,7 @@ internal class PreviewChatActions(
     override fun checkDelivery(key: String) = Unit
     override fun resend(key: String) = Unit
     override fun editMessage(key: String) = Unit
+    override fun dismissUnconfirmedSend(key: String) = Unit
     override fun retry() = Unit
     override fun dismissError() = Unit
     override fun dismissAttachmentError() = Unit

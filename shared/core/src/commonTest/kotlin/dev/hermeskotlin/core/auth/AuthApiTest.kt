@@ -110,4 +110,38 @@ class AuthApiTest {
         assertFalse(api.hasStoredSession(url))
         assertNull(cookies.get(io.ktor.http.Url(url.value)).firstOrNull())
     }
+
+    @Test
+    fun twoGatewaysOnOneHostEachKeepTheirOwnSignIn() = runTest {
+        val one = GatewayUrl.parse("http://hermes.example.ts.net:9119")
+        val other = GatewayUrl.parse("http://hermes.example.ts.net:9120")
+        val signedIn = mutableSetOf(9119, 9120)
+        // As the gateway does: it signs in with cookies of one name on every port, knows only the token it gave
+        // out itself, and takes the cookies back with the refusal.
+        val api = api { request ->
+            val port = request.url.port
+            when {
+                request.url.encodedPath == "/auth/password-login" ->
+                    respond("{}", HttpStatusCode.OK, headersOf(HttpHeaders.SetCookie, "hermes_session_at=AT$port; Max-Age=900; Path=/; HttpOnly"))
+                port in signedIn && request.headers[HttpHeaders.Cookie] == "hermes_session_at=AT$port" ->
+                    respond("""{"user_id":"$port"}""", HttpStatusCode.OK, json)
+                else -> respond(
+                    """{"reason":"session_expired"}""", HttpStatusCode.Unauthorized,
+                    headersOf(HttpHeaders.SetCookie, "hermes_session_at=; Max-Age=0; Path=/; HttpOnly"),
+                )
+            }
+        }
+        suspend fun whoAt(gateway: GatewayUrl) = (api.me(gateway) as? ApiResult.Success)?.value?.userId
+
+        assertIs<ApiResult.Success<Unit>>(api.signIn(one, "basic", "me", "pw"))
+        assertIs<ApiResult.Success<Unit>>(api.signIn(other, "basic", "me", "pw"))
+        assertEquals(listOf("9119", "9120"), listOf(whoAt(one), whoAt(other)))
+
+        // Neither a session that ran out on one nor signing out of it takes the other's along.
+        signedIn -= 9120
+        assertNull(whoAt(other))
+        assertEquals("9119", whoAt(one))
+        api.signOut(other)
+        assertEquals("9119", whoAt(one))
+    }
 }

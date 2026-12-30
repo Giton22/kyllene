@@ -1,6 +1,8 @@
 package dev.hermeskotlin.core.auth
 
 import dev.hermeskotlin.core.gateway.GatewayUrl
+import dev.hermeskotlin.core.gateway.PANGOLIN_ACCESS_TOKEN_ID
+import dev.hermeskotlin.core.gateway.isPangolinApiRefusal
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
 import io.ktor.client.plugins.api.Send
@@ -8,6 +10,7 @@ import io.ktor.client.plugins.api.createClientPlugin
 import io.ktor.client.request.HttpRequestBuilder
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
+import io.ktor.client.statement.request
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
@@ -36,7 +39,6 @@ private data class NativeRefreshBody(@SerialName("refresh_token") val refreshTok
  * unreachable, so the app retries instead of signing out.
  */
 fun nativeBearer(tokens: NativeTokens, clock: () -> Long = { getTimeMillis() }) = createClientPlugin("NativeBearer") {
-    val refresher = NativeRefresher(client, tokens, clock)
     on(Send) { request ->
         val protocol = request.url.protocol
         if (protocol != URLProtocol.HTTP && protocol != URLProtocol.HTTPS || API_PATH !in request.url.encodedPath) {
@@ -46,67 +48,80 @@ fun nativeBearer(tokens: NativeTokens, clock: () -> Long = { getTimeMillis() }) 
         request.headers[HttpHeaders.Authorization] = "Bearer ${session.accessToken}"
         val call = proceed(request)
         if (call.response.status != HttpStatusCode.Unauthorized) return@on call
-        when (val refresh = refresher.refresh(session)) {
-            is Refresh.Done -> {
+        val isJson = call.response.contentType()?.match(ContentType.Application.Json) == true
+        if (isPangolinApiRefusal(call.response.status.value, isJson, call.request.headers[PANGOLIN_ACCESS_TOKEN_ID] != null)) {
+            return@on call
+        }
+        when (val refresh = refreshNativeSession(client, tokens, session, clock)) {
+            is NativeRefreshOutcome.Done -> {
                 val retry = HttpRequestBuilder().takeFrom(request)
                 retry.headers[HttpHeaders.Authorization] = "Bearer ${refresh.session.accessToken}"
                 proceed(retry)
             }
-            Refresh.Rejected -> call
-            Refresh.Unreachable -> throw IOException("The gateway couldn't renew the sign-in: its sign-in provider is unreachable.")
+            NativeRefreshOutcome.Rejected -> call
+            NativeRefreshOutcome.Unreachable -> throw IOException("The gateway couldn't renew the sign-in: its sign-in provider is unreachable.")
         }
     }
 }
 
-private sealed interface Refresh {
-    data class Done(val session: NativeSession) : Refresh
+internal sealed interface NativeRefreshOutcome {
+    data class Done(val session: NativeSession) : NativeRefreshOutcome
     /** The gateway turned the refresh token down; the tokens are forgotten. */
-    data object Rejected : Refresh
+    data object Rejected : NativeRefreshOutcome
     /** No answer, or a 503: try again later. */
-    data object Unreachable : Refresh
+    data object Unreachable : NativeRefreshOutcome
 }
 
 /**
- * One refresh at a time per gateway: a burst of 401s must not replay a rotated refresh token. A refresh that
- * couldn't get through is the answer for every call waiting on it, and for [RETRY_AFTER_MS] after.
+ * One refresh at a time per gateway: a burst of 401s or a proactive WebView renewal must not replay a rotated
+ * refresh token. A refresh that couldn't get through is the answer for every call waiting on it, and for
+ * [RETRY_AFTER_MS] after.
  */
-private class NativeRefresher(private val client: HttpClient, private val tokens: NativeTokens, private val clock: () -> Long) {
-
-    private val locks = mutableMapOf<String, Mutex>()
-    private val locksGuard = Mutex()
-
-    /** When the refresh for an access token last couldn't get through, by that token. */
-    private val failedAt = mutableMapOf<String, Long>()
-
-    suspend fun refresh(used: NativeSession): Refresh = lockFor(used.baseUrl).withLock {
+internal suspend fun refreshNativeSession(
+    client: HttpClient,
+    tokens: NativeTokens,
+    used: NativeSession,
+    clock: () -> Long = { getTimeMillis() },
+): NativeRefreshOutcome {
+    val slot = tokens.refreshSlotFor(used.baseUrl)
+    return slot.mutex.withLock {
         val gateway = GatewayUrl.parse(used.baseUrl)
-        val current = tokens.get(gateway) ?: return@withLock Refresh.Rejected
+        val current = tokens.get(gateway) ?: return@withLock NativeRefreshOutcome.Rejected
         // Another call refreshed while this one waited.
-        if (current.accessToken != used.accessToken) return@withLock Refresh.Done(current)
-        failedAt[current.accessToken]?.let { if (clock() - it < RETRY_AFTER_MS) return@withLock Refresh.Unreachable }
+        if (current.accessToken != used.accessToken) return@withLock NativeRefreshOutcome.Done(current)
+        if (slot.failedToken == current.accessToken && clock() - slot.failedAt < RETRY_AFTER_MS) {
+            return@withLock NativeRefreshOutcome.Unreachable
+        }
         val outcome = try {
             val response = client.post(gateway.resolve("auth/native/refresh")) {
                 contentType(ContentType.Application.Json)
                 setBody(NativeRefreshBody(current.refreshToken, current.provider.orEmpty()))
             }
+            val isJson = response.contentType()?.match(ContentType.Application.Json) == true
+            val pangolinRefused = isPangolinApiRefusal(response.status.value, isJson, response.request.headers[PANGOLIN_ACCESS_TOKEN_ID] != null)
             when {
-                response.status.isSuccess() -> Refresh.Done(response.body<NativeSession>().also { tokens.set(gateway, it) })
+                response.status.isSuccess() -> NativeRefreshOutcome.Done(response.body<NativeSession>().also { tokens.set(gateway, it) })
+                pangolinRefused -> NativeRefreshOutcome.Unreachable
                 response.status == HttpStatusCode.Unauthorized || response.status == HttpStatusCode.BadRequest -> {
                     tokens.set(gateway, null)
-                    Refresh.Rejected
+                    NativeRefreshOutcome.Rejected
                 }
-                else -> Refresh.Unreachable
+                else -> NativeRefreshOutcome.Unreachable
             }
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
-            Refresh.Unreachable
+            NativeRefreshOutcome.Unreachable
         }
-        if (outcome == Refresh.Unreachable) failedAt[current.accessToken] = clock() else failedAt.remove(current.accessToken)
+        if (outcome == NativeRefreshOutcome.Unreachable) {
+            slot.failedToken = current.accessToken
+            slot.failedAt = clock()
+        } else {
+            if (slot.failedToken == current.accessToken) slot.failedToken = null
+            if (outcome is NativeRefreshOutcome.Done) slot.refreshedAt = clock()
+        }
         outcome
     }
-
-    private suspend fun lockFor(baseUrl: String) = locksGuard.withLock { locks.getOrPut(baseUrl) { Mutex() } }
 }
 
 private const val API_PATH = "/api/"

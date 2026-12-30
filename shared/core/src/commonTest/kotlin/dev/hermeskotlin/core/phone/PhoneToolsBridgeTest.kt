@@ -1136,4 +1136,63 @@ class PhoneToolsBridgeTest {
         assertEquals(listOf(listOf(PhoneTool.Battery.id)), plugin.reports)
         assertNull(s.bridge.status.value.detail)
     }
+
+    @Test
+    fun idleWithPushPausesPendingPollsAndResumesOnActive() = runTest {
+        val runner = Runner()
+        val s = setup(runner, on = listOf(PhoneTool.Battery), keys = Keys(pinnedTo = URL), pushAnywhere = true)
+        val plugin = Plugin()
+        connect(s, plugin)
+        until { plugin.pendingReads >= 1 }
+        delay(100)
+
+        s.connection.setIdle(true)
+        delay(100)
+        val idleStart = plugin.pendingReads
+
+        // Five minutes idle with push registered: zero fallback pending polls.
+        delay(300_000)
+        assertEquals(idleStart, plugin.pendingReads)
+
+        // A push nudge while idle still wakes and runs the call immediately.
+        plugin.call("a".repeat(32), PhoneTool.Battery.id)
+        s.bridge.wake()
+        until { plugin.answers.containsKey("a".repeat(32)) }
+        val afterWake = plugin.pendingReads
+
+        // Leaving idle drains right away and returns to the active 15 s cadence.
+        s.connection.setIdle(false)
+        until { plugin.pendingReads > afterWake }
+        val afterResume = plugin.pendingReads
+        delay(PhoneToolsBridge.POLL_MS + 1_000)
+        assertTrue(plugin.pendingReads > afterResume)
+    }
+
+    @Test
+    fun idleWithoutPushBacksOffPendingPollsAndResumesOnActive() = runTest {
+        val runner = Runner()
+        val s = setup(runner, on = listOf(PhoneTool.Battery), pushAnywhere = false)
+        val plugin = Plugin()
+        connect(s, plugin)
+        until { plugin.pendingReads >= 1 }
+        delay(100)
+
+        s.connection.setIdle(true)
+        delay(100)
+        val idleStart = plugin.pendingReads
+
+        // Without push, idle backs off to 60 s instead of polling every 15 s.
+        delay(55_000)
+        assertEquals(idleStart, plugin.pendingReads)
+        delay(10_000)
+        assertEquals(idleStart + 1, plugin.pendingReads)
+
+        // Leaving idle drains right away and returns to the active 15 s cadence.
+        val beforeResume = plugin.pendingReads
+        s.connection.setIdle(false)
+        until { plugin.pendingReads > beforeResume }
+        val afterResume = plugin.pendingReads
+        delay(PhoneToolsBridge.POLL_MS + 1_000)
+        assertTrue(plugin.pendingReads > afterResume)
+    }
 }

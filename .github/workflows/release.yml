@@ -21,7 +21,7 @@ concurrency:
 
 jobs:
   release:
-    runs-on: namespace-profile-linux-x64
+    runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
       # Pinned to commits, not tags, so a moved tag can't change what runs with the signing key.
@@ -67,8 +67,8 @@ jobs:
       - name: Test and build
         run: >
           ./gradlew --no-daemon
-          -Dorg.gradle.jvmargs="-Xmx6g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8"
-          -Dkotlin.daemon.jvmargs="-Xmx3g"
+          -Dorg.gradle.jvmargs="-Xmx4g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8"
+          -Dkotlin.daemon.jvmargs="-Xmx2g"
           :shared:core:testAndroidHostTest :shared:designsystem:testAndroidHostTest :shared:ui:testAndroidHostTest :shared:wearlink:testAndroidHostTest
           :wearApp:testDebugUnitTest :androidApp:assembleFullRelease :wearApp:assembleRelease
           -PappVersion="${GITHUB_REF_NAME#v}" -PreleasesRepo="$GITHUB_REPOSITORY"
@@ -168,7 +168,7 @@ jobs:
             task: packageReleaseMsi
           - os: macos-latest
             task: packageReleaseDmg
-          - os: namespace-profile-linux-x64
+          - os: ubuntu-latest
             task: packageReleaseDeb
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
@@ -337,11 +337,10 @@ jobs:
     secrets:
       GRADLE_ENCRYPTION_KEY: ${{ secrets.GRADLE_ENCRYPTION_KEY }}
 
-  # Privileged Namespace runner so Flatpak's bwrap can pivot_root inside the micro-VM container.
   flatpak:
     permissions:
       contents: read
-    runs-on: namespace-profile-linux-x64;container.privileged=true
+    runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -353,7 +352,7 @@ jobs:
       - name: Install Flatpak tools
         uses: ./.github/actions/apt-install
         with:
-          packages: flatpak flatpak-builder ostree xvfb xauth xdotool python3-pil xdg-desktop-portal gnome-keyring
+          packages: flatpak flatpak-builder libarchive-tools ostree xvfb xauth xdotool python3-pil xdg-desktop-portal gnome-keyring
       - name: Ensure D-Bus and runtime dir
         run: |
           if [ ! -S /run/dbus/system_bus_socket ]; then

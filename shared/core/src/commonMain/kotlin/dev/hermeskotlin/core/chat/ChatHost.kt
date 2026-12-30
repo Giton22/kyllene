@@ -11,6 +11,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -34,6 +35,7 @@ class ChatHost(
     private val settings: SettingsStore? = null,
     /** What the gateway lists as live, so the open chat attaches while its session runs elsewhere. */
     private val active: ActiveSessions? = null,
+    internal val replyThreadJournal: BotReplyThreadJournal? = null,
 ) {
     /** What a new chat started on this device tells the agent first: the setting, read when the chat is created. */
     val startInstruction: () -> String? = { settings?.startInstruction() }
@@ -98,22 +100,33 @@ class ChatHost(
         }
         stashSideTasks()
         pruneFinishedTurnStarts(gateway)
-        closeOpen()
+        closeOpen(clear = false)
         val childScope = CoroutineScope(scope.coroutineContext + SupervisorJob(scope.coroutineContext[Job]))
         this.gateway = gateway
         this.profile = profile
         sessionScope = childScope
         active?.watchProfiles(this, watchedProfilesFor(gateway, profile))
         val key = storedSessionId?.let { Triple(gateway, profile, it) }
-        return ChatSession(
-            gateway, storedSessionId, title, connection, sessions, childScope, profile, risks, cwd = cwd, cache = cache,
-            sideTasks = key?.let(sideTasks::remove).orEmpty(), startInstruction = startInstruction, ownerVersion = _ownerVersion.value,
-            dismissedSideTaskIds = key?.let(dismissedSideTasks::remove).orEmpty(), active = active,
-            initialTurnStartedAtMillis = key?.let(runningTurnStarts::get),
-        )
-            .also { it.start() }
-            .also { _session.value = it }
+        return try {
+            ChatSession(
+                gateway, storedSessionId, title, connection, sessions, childScope, profile, risks, cwd = cwd, cache = cache,
+                sideTasks = key?.let(sideTasks::remove).orEmpty(), startInstruction = startInstruction, ownerVersion = _ownerVersion.value,
+                dismissedSideTaskIds = key?.let(dismissedSideTasks::remove).orEmpty(), active = active,
+                initialTurnStartedAtMillis = key?.let(runningTurnStarts::get),
+                replyThreadJournal = replyThreadJournal,
+            )
+                .also { chat ->
+                    if (cache != null) childScope.launch { cache.indexChatFiles(gateway, profile, chat.state) }
+                    chat.start()
+                }
+                .also { _session.value = it }
+        } catch (t: Throwable) {
+            _session.value = null
+            throw t
+        }
     }
+
+    fun chatFiles(gateway: GatewayUrl, profile: String?, id: String) = cache?.chatFiles(gateway, profile, id)
 
     /** Drops the open chat, e.g. on sign-out, and the side-task cards kept for others: they belonged to that account. */
     fun close() {
@@ -171,13 +184,13 @@ class ChatHost(
         runningTurnStarts.keys.forEach { (gw, prof, _) -> if (gw == gateway && prof != null) add(prof) }
     }
 
-    private fun closeOpen() {
+    private fun closeOpen(clear: Boolean = true) {
         _session.value?.stop()
         sessionScope?.cancel()
         sessionScope = null
         gateway = null
         profile = null
-        _session.value = null
+        if (clear) _session.value = null
     }
 
     private companion object {

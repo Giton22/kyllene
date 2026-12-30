@@ -264,6 +264,7 @@
     <string name="connect_exposed">Esta dirección no es privada y no usa https://, así que tu contraseña y tus chats cruzarían internet sin cifrar. Usa https://, Tailscale o tu propia red.</string>
     <string name="connect_which_address">¿Qué dirección uso?</string>
     <string name="connect_behind_access">¿Detrás de Cloudflare Access?</string>
+    <string name="connect_behind_pangolin">¿Detrás de Pangolin?</string>
     <string name="connect_need_cert">¿Necesitas un certificado de cliente?</string>
     <string name="connect_continue">Continuar al inicio de sesión</string>
     <string name="connect_back_to_gateway">Volver a mi Gateway</string>
@@ -280,6 +281,11 @@
     <string name="connect_client_secret_detail">Se guarda cifrado en este teléfono y solo se envía a esta dirección.</string>
     <string name="connect_client_secret_detail_desktop">Se guarda cifrado en este ordenador y solo se envía a esta dirección.</string>
     <string name="connect_access_half_filled">Escribe el Client ID y el Client Secret, o ninguno.</string>
+    <string name="connect_pangolin_hint">Si Pangolin protege esta dirección, crea un token de acceso de recurso en Pangolin y escribe aquí su Token ID y su Token Secret.</string>
+    <string name="connect_pangolin_saved">Hay un token de acceso de Pangolin guardado para esta dirección</string>
+    <string name="connect_pangolin_token_id">Token ID</string>
+    <string name="connect_pangolin_token_secret">Token Secret</string>
+    <string name="connect_pangolin_half_filled">Escribe el Token ID y el Token Secret, o ninguno.</string>
     <string name="connect_cert_demanded">Este servidor pide un certificado de cliente antes de responder. Elige el que te dio y vuelve a probar.</string>
     <string name="connect_cert_hint">Si un proxy delante de esta dirección pide un certificado de cliente, elígelo aquí para que la prueba, el inicio de sesión y el chat lo presenten.</string>
     <string name="connect_cert_kept">La clave se queda en el almacén del sistema; solo se guarda su nombre, por Gateway.</string>
@@ -365,6 +371,7 @@
     <string name="check_not_hermes_status">Algo respondió en %1$s (HTTP %2$s), pero no un panel de Hermes.</string>
     <string name="check_access_token_refused">Cloudflare Access rechazó el token de servicio de este Gateway (HTTP %1$s).</string>
     <string name="check_access_blocked">Cloudflare Access detuvo la petición antes de que llegara a Hermes (HTTP %1$s).</string>
+    <string name="check_pangolin_token_refused">Token de acceso de Pangolin no válido (HTTP %1$s).</string>
     <string name="check_unreachable">No se puede llegar a %1$s: %2$s</string>
     <string name="check_fix_sign_in_again">Vuelve a iniciar sesión.</string>
     <string name="check_fix_sign_in_password_or_browser">Vuelve a iniciar sesión, con la contraseña del panel o en el navegador.</string>
@@ -382,6 +389,7 @@
     <string name="check_fix_dashboard_port">Usa el puerto propio del panel, 9119 por defecto. Detrás de un proxy, comprueba que reenvía al panel.</string>
     <string name="check_fix_check_access_token">Comprueba el Client ID y el Client Secret, y que la aplicación de Access tenga una política Service Auth que incluya este token.</string>
     <string name="check_fix_add_access_token">Añade un token de servicio de Cloudflare Access para este Gateway y da a la aplicación de Access una política Service Auth que lo incluya.</string>
+    <string name="check_fix_check_pangolin_token">Comprueba el Token ID y el Token Secret de Pangolin, y que el token permita el acceso a este recurso.</string>
     <string name="check_fix_loopback">Esta dirección apunta a este teléfono, no al servidor. Usa la dirección local o de Tailscale del servidor.</string>
     <string name="check_fix_tailscale">Activa Tailscale en este teléfono y comprueba que el servidor está en línea en la misma tailnet.</string>
     <string name="check_fix_https">Comprueba que el dominio apunta al servidor, que su certificado es válido y que el proxy reenvía al panel.</string>

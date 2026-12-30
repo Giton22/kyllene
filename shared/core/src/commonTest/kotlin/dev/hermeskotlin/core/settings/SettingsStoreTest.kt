@@ -15,6 +15,35 @@ import kotlin.test.assertTrue
 
 class SettingsStoreTest {
 
+    @Test
+    fun deviceDictationLanguageDefaultsToSystemAndCanBeReset() = runTest {
+        val disk = InMemoryKeyValueStore()
+        disk.put("settings.v1", """{"dictationEngine":"Device"}""")
+        val store = SettingsStore(disk, backgroundScope)
+        assertNull(store.settings.filterNotNull().first().dictationLanguage)
+        store.update { it.copy(dictationLanguage = "pt-BR") }
+        advanceUntilIdle()
+        val reopened = SettingsStore(disk, backgroundScope)
+        assertEquals("pt-BR", reopened.settings.filterNotNull().first().dictationLanguage)
+        reopened.update { it.copy(dictationLanguage = null) }
+        advanceUntilIdle()
+        assertNull(SettingsStore(disk, backgroundScope).settings.filterNotNull().first().dictationLanguage)
+    }
+
+    @Test
+    fun hideKeyboardAfterSendDefaultsOnAndRemembersTheChoice() = runTest {
+        assertTrue(AppSettings().hideKeyboardAfterSend)
+        val disk = InMemoryKeyValueStore()
+        disk.put("settings.v1", """{"theme":"Dark"}""")
+        val store = SettingsStore(disk, backgroundScope)
+        assertTrue(store.settings.filterNotNull().first().hideKeyboardAfterSend)
+        store.update { it.copy(hideKeyboardAfterSend = false) }
+        advanceUntilIdle()
+        val reopened = SettingsStore(disk, backgroundScope).settings.filterNotNull().first()
+        assertFalse(reopened.hideKeyboardAfterSend)
+        assertEquals(ThemeMode.Dark, reopened.theme)
+    }
+
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     @Test
     fun phoneToolPermissionOverridesSurviveReloadWithoutEnablingTools() = runTest {
@@ -71,7 +100,7 @@ class SettingsStoreTest {
         val first = SettingsStore(disk, backgroundScope)
         assertEquals(AppSettings(), first.settings.filterNotNull().first())
 
-        first.update { it.copy(theme = ThemeMode.Dark, pureBlack = true, textSize = TextSize.Large) }
+        first.update { it.copy(theme = ThemeMode.Dark, pureBlack = true, textSize = TextSize.Large, fontFamily = "monospace") }
         advanceUntilIdle()
 
         val reopened = SettingsStore(disk, backgroundScope)
@@ -79,6 +108,7 @@ class SettingsStoreTest {
         assertEquals(ThemeMode.Dark, restored.theme)
         assertEquals(true, restored.pureBlack)
         assertEquals(TextSize.Large, restored.textSize)
+        assertEquals("monospace", restored.fontFamily)
     }
 
     @Test
