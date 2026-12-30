@@ -79,11 +79,10 @@ jobs:
           python3 -m unittest test_repo_smoke -v 2>&1 | tee "$RUNNER_TEMP/repo-smoke.log"
           ! grep -q skipped "$RUNNER_TEMP/repo-smoke.log"
 
-  # Privileged Namespace runner so Flatpak's bwrap can pivot_root inside the micro-VM container.
   linux:
     needs: select
     if: needs.select.outputs.package == 'true'
-    runs-on: namespace-profile-linux-x64;container.privileged=true
+    runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -95,7 +94,7 @@ jobs:
         uses: ./.github/actions/apt-install
         with:
           packages: >-
-            flatpak flatpak-builder fontconfig xvfb xauth xdotool python3-pil xdg-desktop-portal gnome-keyring ostree
+            flatpak flatpak-builder libarchive-tools fontconfig xvfb xauth xdotool python3-pil xdg-desktop-portal gnome-keyring ostree
       - name: Ensure D-Bus and runtime dir
         run: |
           if [ ! -S /run/dbus/system_bus_socket ]; then
