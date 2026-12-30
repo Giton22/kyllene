@@ -53,6 +53,7 @@ import kotlin.test.assertSame
 import kotlin.test.assertTrue
 import kotlin.time.Clock
 import kotlin.time.Instant
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
@@ -70,6 +71,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class AllChatsViewModelTest {
@@ -114,15 +116,21 @@ class AllChatsViewModelTest {
         /** The chats whose messages were read, to see whether what is new in them is a reply. */
         val opened = mutableListOf<String>()
 
+        /** The profiles it was asked to tell of changes in, by a call that names them. */
+        val watched = mutableListOf<String>()
+
+        /** Lists are sent only once this is there, with the rows there were when they were asked for. */
+        var sends: CompletableDeferred<Unit>? = null
+
         /** Each session patched, with its profile and what was sent. */
         val patches = mutableListOf<Triple<String, String?, String>>()
 
-        private var socket = Socket()
+        private var socket = Socket(watched)
 
         /** A new connection's socket, over which it says what changes from then on. */
         suspend fun connect(): RpcTransport {
             delay(ANSWERS_AFTER_MS)
-            return Socket().also { socket = it }
+            return Socket(watched).also { socket = it }
         }
 
         fun saysChanged(vararg profiles: String) {
@@ -162,6 +170,7 @@ class AllChatsViewModelTest {
                             val page = all.drop(offset).take(query["limit"]!!.toInt())
                             // The pinned chats past the page come with it, as the gateway sends them.
                             val sent = page + all.filter { it.pinned && it !in page }
+                            sends?.await()
                             respond("""{"sessions":[${sent.joinToString(",", transform = ::json)}],"total":${all.size}}""", HttpStatusCode.OK, json)
                         }
                         path == "/api/sessions/search" -> {
@@ -202,13 +211,15 @@ class AllChatsViewModelTest {
     }
 
     /** Answers every call with nothing. */
-    private class Socket : RpcTransport {
+    private class Socket(private val watched: MutableList<String>) : RpcTransport {
         val inbound = Channel<String>(Channel.UNLIMITED).apply {
             trySend("""{"jsonrpc":"2.0","method":"event","params":{"type":"gateway.ready","payload":{}}}""")
         }
         override val incoming: Flow<String> = inbound.receiveAsFlow()
         override suspend fun send(text: String) {
-            val id = Json.parseToJsonElement(text).jsonObject["id"] ?: return
+            val call = Json.parseToJsonElement(text).jsonObject
+            val id = call["id"] ?: return
+            if (call["method"]?.jsonPrimitive?.content == "projects.list") watched += call["params"]!!.jsonObject["profile"]!!.jsonPrimitive.content
             inbound.send("""{"jsonrpc":"2.0","id":$id,"result":{}}""")
         }
         override suspend fun close(code: Short, reason: String) {
@@ -328,7 +339,7 @@ class AllChatsViewModelTest {
         val vm = opened()
 
         assertEquals(listOf("default" to "a"), vm.rows)
-        assertEquals(listOf("research"), vm.state.value.unreadable.map { it.name })
+        assertEquals(listOf("research"), vm.state.value.unreadable)
 
         // Once it answers, its chats join and the notice goes.
         fake.failing.clear()
@@ -421,6 +432,10 @@ class AllChatsViewModelTest {
         fake.rows["default"] = listOf(Row("a", NOW - 10))
         val vm = opened(shown = false)
         assertEquals(listOf("default" to "a"), vm.rows)
+        assertEquals(listOf(Read("default"), Read("research")), fake.reads)
+
+        // Once more for what may have changed before it was connected to, and that is that.
+        fake.reads.clear()
         advanceTimeBy(60_000)
         assertEquals(listOf(Read("default"), Read("research")), fake.reads)
     }
@@ -462,17 +477,190 @@ class AllChatsViewModelTest {
     }
 
     @Test
-    fun nothingIsReadWhileTheListIsntLookedAt() = runTest(dispatcher) {
+    fun withTheListAwayWhatChangesIsReadNowAndThenSoItOpensOnTheChatsAsTheyAre() = runTest(dispatcher) {
+        fake.rows["default"] = listOf(Row("a", NOW - 10))
+        fake.rows["research"] = listOf(Row("pinned", NOW - 20, pinned = true))
         val vm = opened()
-        vm.setVisible(false)
+        advanceTimeBy(20_000)
         fake.reads.clear()
-        fake.saysChanged("research")
+        vm.setVisible(false)
+        settle()
+        assertTrue(fake.reads.isEmpty())
+
+        // An agent at work changes its chat all the time.
+        fake.rows["research"] = listOf(Row("pinned", NOW - 5, pinned = true))
+        repeat(9) {
+            fake.saysChanged("research")
+            advanceTimeBy(1_000)
+        }
+        assertTrue(fake.reads.isEmpty())
+        advanceTimeBy(2_000)
+        assertEquals(listOf(Read("research")), fake.reads)
+
+        // It opens on what came of that, in order already, before it is read once more.
+        assertEquals(listOf("research" to "pinned", "default" to "a"), vm.rows)
+        vm.setVisible(true)
+        assertEquals(listOf("research" to "pinned", "default" to "a"), vm.rows)
+        settle()
+        assertEquals(listOf(Read("research"), Read("default"), Read("research")), fake.reads)
+    }
+
+    @Test
+    fun onEveryConnectionTheGatewayIsAskedToTellOfChangesInEachProfile() = runTest(dispatcher) {
+        val vm = opened(shown = false)
+        assertEquals(listOf("default", "research"), fake.watched)
+        vm.setProfiles(bots(hidden = emptyArray()))
+        settle()
+        assertEquals(listOf("default", "research", "lab"), fake.watched)
+
+        // It may have been started again, and then it no longer knows.
+        fake.watched.clear()
+        fake.hangsUp()
+        advanceTimeBy(30_000)
+        assertEquals(listOf("default", "lab", "research"), fake.watched.sorted())
+
+        // Not while nobody uses the app, nor with one profile in the sidebar.
+        fake.watched.clear()
+        connection.setIdle(true)
+        fake.hangsUp()
+        advanceTimeBy(30_000)
+        assertEquals(emptyList(), fake.watched)
+        vm.setOn(false)
+        connection.setIdle(false)
+        advanceTimeBy(30_000)
+        assertEquals(emptyList(), fake.watched)
+    }
+
+    @Test
+    fun everyProfileIsReadAsTheAppIsTakenUpAgainAndNoneWhileNobodyUsesIt() = runTest(dispatcher) {
+        val vm = opened(shown = false)
+        connection.setIdle(true)
+        advanceTimeBy(20_000)
+        fake.reads.clear()
+        fake.rows["default"] = listOf(Row("new", NOW))
+        fake.saysChanged("default")
         advanceTimeBy(60_000)
         assertTrue(fake.reads.isEmpty())
 
-        vm.setVisible(true)
+        connection.setIdle(false)
         settle()
         assertEquals(listOf(Read("default"), Read("research")), fake.reads)
+        assertEquals(listOf("default" to "new"), vm.rows)
+
+        // That change is in what was read, so it isn't read for again.
+        advanceTimeBy(60_000)
+        assertEquals(2, fake.reads.size)
+    }
+
+    @Test
+    fun whatChangesWhileAProfileIsStillBeingReadIsReadAgain() = runTest(dispatcher) {
+        fake.rows["default"] = listOf(Row("before", NOW - 10))
+        val vm = opened(shown = false)
+        advanceTimeBy(20_000)
+        connection.setIdle(true)
+        settle()
+        val sends = CompletableDeferred<Unit>()
+        fake.sends = sends
+        connection.setIdle(false)
+        settle()
+
+        fake.rows["default"] = listOf(Row("after", NOW - 5))
+        fake.saysChanged("default")
+        settle()
+        vm.setVisible(true)
+        settle()
+        fake.sends = null
+        sends.complete(Unit)
+        advanceTimeBy(1_000)
+        assertEquals(listOf("default" to "after"), vm.rows)
+    }
+
+    @Test
+    fun aProfileThatCantBeReadAnyMoreIsNamedAndTriedAgain() = runTest(dispatcher) {
+        fake.rows["default"] = listOf(Row("a", NOW - 10))
+        fake.rows["research"] = listOf(Row("b", NOW - 20))
+        val vm = opened()
+        vm.setVisible(false)
+        advanceTimeBy(20_000)
+
+        fake.failing += "research"
+        fake.rows["research"] = listOf(Row("c", NOW - 5))
+        vm.setVisible(true)
+        settle()
+        assertEquals(listOf("default" to "a", "research" to "b"), vm.rows)
+        assertEquals(listOf("research"), vm.state.value.unreadable)
+
+        // Nobody has to ask for it.
+        advanceTimeBy(20_000)
+        assertEquals(listOf("research"), vm.state.value.unreadable)
+        fake.failing.clear()
+        advanceTimeBy(6_000)
+        assertEquals(listOf("research" to "c", "default" to "a"), vm.rows)
+        assertEquals(emptyList(), vm.state.value.unreadable)
+        fake.reads.clear()
+        advanceTimeBy(60_000)
+        assertTrue(fake.reads.isEmpty())
+    }
+
+    @Test
+    fun whenNoProfileCanBeReadAnyMoreItIsTheGatewayThatIsNamed() = runTest(dispatcher) {
+        fake.rows["default"] = listOf(Row("a", NOW - 10))
+        val vm = opened()
+        fake.failing += listOf("default", "research")
+        vm.setVisible(false)
+        vm.setVisible(true)
+        settle()
+        assertEquals(listOf("default" to "a"), vm.rows)
+        assertEquals(listOf(gateway.label), vm.state.value.unreadable)
+    }
+
+    @Test
+    fun aReadThatFailedWithTheListAwayIsNotWorthAWordOnceItOpens() = runTest(dispatcher) {
+        val vm = opened(shown = false)
+        advanceTimeBy(20_000)
+        val named = mutableSetOf<List<String>>()
+        backgroundScope.launch { vm.state.collect { named += it.unreadable } }
+        fake.failing += "research"
+        fake.saysChanged("research")
+        advanceTimeBy(20_000)
+
+        fake.failing.clear()
+        vm.setVisible(true)
+        settle()
+        assertEquals(setOf(emptyList()), named)
+    }
+
+    @Test
+    fun aReadThatFailedWithTheListAwayIsTriedAgainSoItOpensOnTheChatsAsTheyAre() = runTest(dispatcher) {
+        fake.rows["research"] = listOf(Row("before", NOW - 20))
+        val vm = opened(shown = false)
+        advanceTimeBy(20_000)
+        fake.failing += "research"
+        fake.rows["research"] = listOf(Row("after", NOW - 5))
+        fake.saysChanged("research")
+        advanceTimeBy(11_000)
+        fake.failing.clear()
+        fake.reads.clear()
+        advanceTimeBy(11_000)
+        assertEquals(listOf(Read("research")), fake.reads)
+        assertEquals(listOf("research" to "after"), vm.rows)
+
+        // Once it came through that is that.
+        advanceTimeBy(60_000)
+        assertEquals(1, fake.reads.size)
+    }
+
+    @Test
+    fun anOldPinnedChatUnpinnedElsewhereIsNotPinnedHereAnyLonger() = runTest(dispatcher) {
+        val old = Row("old", NOW - 20 * DAY, pinned = true)
+        fake.rows["default"] = chats("h", 70, from = NOW) + old
+        val vm = opened()
+        assertEquals(listOf("old"), vm.state.value.chats.filter { it.session.pinned }.map { it.session.id })
+
+        fake.rows["default"] = chats("h", 70, from = NOW) + old.copy(pinned = false)
+        fake.saysChanged("default")
+        advanceTimeBy(1_000)
+        assertEquals(emptyList(), vm.state.value.chats.filter { it.session.pinned }.map { it.session.id })
     }
 
     @Test

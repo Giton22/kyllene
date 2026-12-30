@@ -410,7 +410,7 @@ internal fun AllChatsList(
             item(key = "unreadable") {
                 ListNotice(
                     state.savedCopyAt?.let { stringResource(Res.string.sessions_saved_copy_unreachable, savedCopyText(it)) }
-                        ?: stringResource(Res.string.sessions_profiles_unreadable, state.unreadable.joinToString { it.label }),
+                        ?: stringResource(Res.string.sessions_profiles_unreadable, state.unreadable.joinToString()),
                     action = stringResource(Res.string.sessions_try_again),
                     onAction = onRetry,
                 )

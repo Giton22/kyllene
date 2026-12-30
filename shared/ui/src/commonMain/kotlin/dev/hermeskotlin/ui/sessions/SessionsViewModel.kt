@@ -244,6 +244,9 @@ sealed interface ListRead {
     /** The read of [filter] came back with the rows. */
     data class Done(val filter: SessionListFilter) : ListRead
 
+    /** The read of [filter] came to nothing, so the rows are the ones there were. */
+    data class Failed(val filter: SessionListFilter) : ListRead
+
     /** The link went: events may be missed meanwhile, so the list must be read again before it counts. */
     data object Stale : ListRead
 }
@@ -1591,7 +1594,10 @@ class SessionsViewModel(
                     )
                 }
             }
-            if (result is ApiResult.Success) _listReads.tryEmit(ListRead.Done(filter))
+            when {
+                result is ApiResult.Success -> _listReads.tryEmit(ListRead.Done(filter))
+                !result.isExpired -> _listReads.tryEmit(ListRead.Failed(filter))
+            }
             if (part != null && filter.hasProjects) loadProjects(force = forceProjects)
         }
         _listReads.tryEmit(ListRead.Asked(url, profile, filter))
@@ -1703,11 +1709,13 @@ private val SessionListFilter.hasProjects: Boolean get() = this == SessionListFi
 private fun SessionPage.oldest(limit: Int): Double? = sessions.take(limit).lastOrNull()?.activityAt
 
 /**
- * The rows held from before [oldest], which a new read of the newest rows ([read]) says nothing about. None when so
- * much changed that the new rows don't reach down to the held ones: there may be others in between.
+ * The rows held from before [oldest], which a new read of the newest rows ([read]) says nothing about, but that none of
+ * them is pinned: every pinned chat comes with it. None when so much changed that the new rows don't reach down to the
+ * held ones: there may be others in between.
  */
 private fun SessionsUiState.olderThan(oldest: Double?, read: List<SessionSummary>): List<SessionSummary> {
     if (oldest == null || sessions.none { (it.activityAt ?: 0.0) >= oldest }) return emptyList()
     val ids = read.mapTo(HashSet()) { it.id }
     return sessions.filter { it.id !in ids && filter.pages(it) && (it.activityAt ?: 0.0) <= oldest }
+        .map { if (it.pinned) it.copy(pinned = false) else it }
 }

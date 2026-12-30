@@ -296,9 +296,10 @@ we need.
 - **There is no event for the profile list, roster or ui_meta.**
 - `sessions.changed` (payload `{}`, at most once every 2 s) covers the launch home **plus profiles we've made a
   profile-scoped call for** (`change_watcher.py:118-129`; `server.py:535-542`). `profiles.list` doesn't count.
-- Plan: make one cheap profile-scoped call per bot (e.g. `session.list {profile, title:"Bot Chat"}`) so each store
-  is watched. Refresh the roster on `sessions.changed`. Poll slowly (30–60 s, plus on foreground) for new or
-  deleted bots and look changes. *Today: a 5 s poll while the roster is visible.*
+- Plan: make one cheap profile-scoped call per bot (`projects.list {profile}`) so each store is watched. One that the
+  session authority answers itself (`session.list`, `config.get`) doesn't count. Refresh the roster on
+  `sessions.changed`. Poll slowly (30–60 s, plus on foreground) for new or deleted bots and look changes. *Today: a
+  5 s poll while the roster is visible.*
 - `session.reclaimed {session_id, stored_session_id, reason}`: re-resume if it's the open chat.
 - `cron.changed` only covers the launch home's jobs, so poll per-bot routines.
 

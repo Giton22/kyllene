@@ -263,6 +263,8 @@ class OtherChatsViewModel(
                         if (read.filter == SessionListFilter.Recent) listReadAt = clock.now().toEpochMilliseconds()
                         freshList.value = true
                     }
+                    // The chats are as last read, until a read comes through.
+                    is ListRead.Failed -> Unit
                     // Said by the same look at the link that reads the list again once it's back.
                     ListRead.Stale -> {
                         freshList.value = false

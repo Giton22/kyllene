@@ -5,6 +5,7 @@ import androidx.compose.foundation.text.input.clearText
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.viewModelScope
+import dev.hermeskotlin.core.bots.BotsApi
 import dev.hermeskotlin.core.connection.ConnectionState
 import dev.hermeskotlin.core.connection.GatewayConnection
 import dev.hermeskotlin.core.gateway.GatewayUrl
@@ -25,7 +26,6 @@ import kotlin.time.Clock
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.BufferOverflow
-import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -86,11 +86,11 @@ data class AllChatsUiState(
     /** Nothing to show yet, and an answer still to come. */
     val loading: Boolean = true,
     val refreshing: Boolean = false,
-    /** The profiles whose chats couldn't be read, when others' could: they show as last read, or not at all. */
-    val unreadable: List<KnownProfile> = emptyList(),
+    /** Whose chats couldn't be read, and show as last read or not at all: profiles, or the gateway when none could. */
+    val unreadable: List<String> = emptyList(),
     /** No profile could be read, and the chats are those saved on this device at this time (epoch ms). */
     val savedCopyAt: Long? = null,
-    /** No profile could be read, and none has saved chats: what went wrong. */
+    /** No profile could be read, and there are no chats to show: what went wrong. */
     val error: String? = null,
     val canLoadMore: Boolean = false,
     /** The profiles, by name, with more chats than were read so far, of those the grouping goes back to. */
@@ -126,6 +126,8 @@ class AllChatsViewModel(
 ) : ViewModel() {
 
     internal var clock: Clock = Clock.System
+
+    private val bots = BotsApi(connection)
 
     private data class Choices(
         /** How often everything was forgotten: what comes after is never taken for what was before, equal as it may look. */
@@ -205,22 +207,40 @@ class AllChatsViewModel(
 
     /** The parts read since the list was opened. */
     private val settled = MutableStateFlow<Set<PartKey>>(emptySet())
+
+    /** The parts that couldn't be read since then: their chats are as they were before. */
+    private val missed = MutableStateFlow<Set<PartKey>>(emptySet())
     private val order = MutableStateFlow(SteadyOrder())
 
     private val visible = MutableStateFlow(false)
+
+    /** How closely the list is kept up with ([keepRead]). */
+    private enum class Need {
+        /** Not at all: nobody uses the app, or it lists one profile. */
+        None,
+
+        /** The list is away, but it can be opened at any moment, and should be up to date by then. */
+        Soon,
+
+        /** Someone looks at it. */
+        Now,
+    }
+
+    private var need = Need.None
+    private val looking: Boolean get() = need == Need.Now
 
     /** Profiles the gateway said changed, not read again yet. */
     private val changedProfiles = MutableStateFlow<Set<String>>(emptySet())
 
     /** Some profile changed, and which one isn't known. */
-    private val changedSomewhere = Channel<Unit>(Channel.CONFLATED)
+    private val changedSomewhere = MutableStateFlow(false)
 
     // Also while the sidebar is away: coming back to it after a sign-out must not find the last account's chats there.
     // Worked out from everything as it is by then, not one change after the other: what is saved of the profiles is found at
     // about the same moment, and the list would be drawn again in between for each of them.
     val state: StateFlow<AllChatsUiState> = parts.flatMapLatest { parts ->
         val lists = parts.values.flatMap { listOf(it.list.state, it.list.statuses, it.list.draftChats) }
-        merge(choices, settled, order, *lists.toTypedArray()).conflate()
+        merge(choices, settled, missed, order, *lists.toTypedArray()).conflate()
             .map { put(parts.values.map(::PartState), choices.value, settled.value, order.value) }
     }.stateIn(viewModelScope, SharingStarted.Eagerly, AllChatsUiState())
 
@@ -248,21 +268,33 @@ class AllChatsViewModel(
                 if (names != null && choices.value.profiles.mapTo(HashSet()) { it.name }.containsAll(names)) {
                     changedProfiles.update { it + names }
                 } else {
-                    changedSomewhere.trySend(Unit)
+                    changedSomewhere.value = true
                 }
             }
         }
         viewModelScope.launch {
             // Changes while the link was down were missed.
             connection.state.map { it is ConnectionState.Connected }.distinctUntilChanged().filter { it }
-                .collect { changedSomewhere.trySend(Unit) }
+                .collect { changedSomewhere.value = true }
         }
         viewModelScope.launch {
-            combine(visible, connection.idle, choices) { visible, idle, choices -> visible && !idle && choices.showing }
+            connection.state.map { (it as? ConnectionState.Connected)?.client }.distinctUntilChanged().collectLatest { if (it != null) hearOfChanges() }
+        }
+        viewModelScope.launch {
+            combine(visible, connection.idle, choices) { visible, idle, choices ->
+                when {
+                    idle || !choices.showing -> Need.None
+                    visible -> Need.Now
+                    else -> Need.Soon
+                }
+            }
                 .distinctUntilChanged()
-                .collectLatest { looking ->
+                .collectLatest { now ->
+                    val before = need
+                    need = now
                     parts.value.values.forEach { it.list.setVisible(looking) }
-                    if (looking) keepRead()
+                    if (now > before) readAll()
+                    if (now != Need.None) keepRead()
                 }
         }
         viewModelScope.launch {
@@ -278,6 +310,21 @@ class AllChatsViewModel(
         val said = profiles.launchProfile(gateway.gatewayUrl) ?: return
         if (choices.value.gateway != gateway) return
         choose { now -> if (now.profiles.any { it.name == said }) now.copy(launch = said) else now }
+    }
+
+    /**
+     * Makes the gateway announce changes in every listed profile. It only does so for profiles that a call has named since it
+     * started, and with the list away no other call names them. Asked again on each connection: the gateway may have been
+     * restarted in between.
+     */
+    private suspend fun hearOfChanges(): Unit = coroutineScope {
+        val named = mutableSetOf<String>()
+        choices.map { now -> if (now.showing) now.shown.map { it.name } else emptyList() }
+            .distinctUntilChanged()
+            .collectLatest { names ->
+                connection.idle.first { !it }
+                names.filter(named::add).forEach { name -> launch { runCatching { bots.watch(name) }.onFailure { named.remove(name) } } }
+            }
     }
 
     /** Signed out, or signed in to somewhere else: what was read, picked or typed until then isn't for whoever is next. */
@@ -375,7 +422,7 @@ class AllChatsViewModel(
         .map { all -> all.values.filter { it.key.filter == SessionListFilter.Chats }.associate { it.key.profile.name to it.list } }
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
 
-    /** Reads [profile]'s chats again, as a menu opens on one of them: they are only kept up with while the list is looked at. */
+    /** Reads [profile]'s chats again as a menu opens on one of them: with the list away they are only read now and then. */
     fun readAgain(profile: String?) = parts.value.values.filter { it.key.profile.name == profile }.forEach { it.changed() }
 
     fun refresh() {
@@ -445,6 +492,7 @@ class AllChatsViewModel(
         parts.value = wanted.associateWith { before[it] ?: newPart(it) }
         (before.keys - wanted.toSet()).forEach { before.getValue(it).close() }
         settled.update { it intersect wanted.toSet() }
+        missed.update { it intersect wanted.toSet() }
     }
 
     private fun newPart(key: PartKey): Part {
@@ -454,38 +502,76 @@ class AllChatsViewModel(
         val box = if (key.filter == SessionListFilter.Chats) query else TextFieldState()
         val list = newList(ListPart(key.filter, launch, box, changes, turns))
         // In the list's own scope, so it ends with the list.
-        list.viewModelScope.launch { list.listReads.collect { read -> if (read is ListRead.Done) settled.update { it + key } } }
-        list.setVisible(visible.value && !connection.idle.value)
+        list.viewModelScope.launch {
+            list.listReads.collect { read ->
+                when (read) {
+                    is ListRead.Done -> {
+                        missed.update { it - key }
+                        // With the list away no row has to keep its place.
+                        settled.update { if (looking) it + key else it - key }
+                    }
+                    // With the list away it is read again later, as if it had changed. With the link down, once that is back.
+                    is ListRead.Failed -> when {
+                        looking -> missed.update { it + key }
+                        connected -> changedProfiles.update { it + key.profile.name }
+                    }
+                    is ListRead.Asked, ListRead.Stale -> Unit
+                }
+            }
+        }
+        list.setVisible(looking)
         // By name, also when that is the launch profile: the gateway may have been started as another one since.
         list.bind(key.gateway, key.profile.name)
         return Part(key, list, changes)
     }
 
+    /** Reads every profile, as the app comes back into use or the list is opened. */
+    private fun readAll() {
+        if (looking) {
+            settled.value = emptySet()
+            missed.value = emptySet()
+        }
+        val (reading, others) = parts.value.values.partition { it.list.reading }
+        // A read that started before a change may have missed it, so its profile stays marked as changed.
+        changedProfiles.update { changed -> reading.map { it.key.profile.name }.filterTo(HashSet()) { it in changed } }
+        changedSomewhere.update { it && reading.isNotEmpty() }
+        // From the top: an older page may have lost a chat since, which no change says.
+        others.forEach { it.list.refreshQuietly() }
+    }
+
     /**
-     * Reads the profiles again as they change, for as long as someone is looking. Newer gateways say which profile
-     * changed; for the others every profile is read, but not more than once in [ALL_EVERY_MS].
+     * Reads the profiles again as they change, for as long as the app is in use. Newer gateways say which profile changed; for
+     * the others every profile is read, but not more than once in [ALL_EVERY_MS]. With the list away, that limit is for all.
      */
     private suspend fun keepRead(): Unit = coroutineScope {
-        settled.value = emptySet()
-        changedProfiles.value = emptySet()
-        changedSomewhere.tryReceive()
-        // From the top: an older page may have lost a chat since, which no change says.
-        parts.value.values.filterNot { it.list.reading }.forEach { it.list.refreshQuietly() }
+        if (looking) launch { readMissed() }
         launch {
             while (true) {
                 delay(ALL_EVERY_MS)
-                changedSomewhere.receive()
+                changedSomewhere.first { it }
+                changedSomewhere.value = false
                 parts.value.values.forEach { it.changed() }
             }
         }
         while (true) {
             changedProfiles.first { it.isNotEmpty() }
             // A turn changes its chat a few times in a row.
-            delay(SETTLE_MS)
+            delay(if (looking) SETTLE_MS else ALL_EVERY_MS)
             val names = changedProfiles.getAndUpdate { emptySet() }
             parts.value.values.filter { it.key.profile.name in names }.forEach { it.changed() }
         }
     }
+
+    /** Reads the [missed] ones again. With the link down that waits until it is back, which reads every profile anyway. */
+    private suspend fun readMissed() {
+        while (true) {
+            missed.first { it.isNotEmpty() }
+            delay(AGAIN_AFTER_MS)
+            if (connected) parts.value.values.filter { it.key in missed.value && !it.list.reading }.forEach { it.changed() }
+        }
+    }
+
+    private val connected: Boolean get() = connection.state.value is ConnectionState.Connected
 
     /** There are more chats to read, of those the grouping goes back to. */
     private fun PartState.goesOn(by: ChatGrouping): Boolean =
@@ -514,9 +600,11 @@ class AllChatsViewModel(
         val chats = if (byDate) downTo(behind?.backTo, all) else currentChats(all, clock.now().toEpochMilliseconds())
         order.keep(chats)
         val searched = parts.filter { it.part.key.filter == SessionListFilter.Chats }
-        val failed = parts.filter { it.list.error != null || it.list.savedCopyAt != null }
+        // One never read, or not since the list was opened.
+        val failed = parts.filter { (it.list.error != null && !it.list.answered) || it.list.savedCopyAt != null || it.part.key in missed.value }
         val noneRead = parts.isNotEmpty() && failed.size == parts.size
         val savedAt = failed.mapNotNull { it.list.savedCopyAt }.minOrNull().takeIf { noneRead }
+        val error = if (noneRead && savedAt == null && chats.isEmpty()) failed.firstNotNullOfOrNull { it.list.error } else null
         return AllChatsUiState(
             gateway = choices.gateway?.gatewayUrl,
             chosen = choices.on,
@@ -535,9 +623,13 @@ class AllChatsViewModel(
             searchedFor = searched.map { it.list.searchedFor }.distinct().singleOrNull(),
             loading = chats.isEmpty() && (choices.profiles.isEmpty() || restoring || parts.any { it.list.loading }),
             refreshing = parts.any { it.list.refreshing },
-            unreadable = if (noneRead) emptyList() else failed.map { it.profile }.distinct(),
+            unreadable = when {
+                savedAt != null || error != null -> emptyList()
+                noneRead -> listOfNotNull(choices.gateway?.label)
+                else -> failed.map { it.profile.label }.distinct()
+            },
             savedCopyAt = savedAt,
-            error = if (noneRead && savedAt == null) failed.firstNotNullOfOrNull { it.list.error } else null,
+            error = error,
             canLoadMore = behind != null,
             partlyRead = parts.filter { !it.list.answered || it.goesOn(choices.groupBy) }.mapTo(HashSet()) { it.profile.name },
             loadingMore = parts.any { it.list.loadingMore },
@@ -558,5 +650,6 @@ class AllChatsViewModel(
 
         const val SETTLE_MS = 400L
         const val ALL_EVERY_MS = 10_000L
+        const val AGAIN_AFTER_MS = 5_000L
     }
 }

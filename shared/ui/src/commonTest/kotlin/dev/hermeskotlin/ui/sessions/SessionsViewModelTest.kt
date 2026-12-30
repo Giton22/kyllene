@@ -415,13 +415,13 @@ class SessionsViewModelTest {
     }
 
     @Test
-    fun aReadThatFailsIsOnlyAsked() = runTest(dispatcher) {
+    fun aReadThatFailsIsSaidToHave() = runTest(dispatcher) {
         val vm = viewModel(listStatus = HttpStatusCode.InternalServerError)
         val reads = mutableListOf<ListRead>()
         backgroundScope.launch { vm.listReads.collect { reads += it } }
         vm.bind(gateway)
         vm.awaitLoaded()
-        assertEquals(listOf<ListRead>(ListRead.Asked(gateway.gatewayUrl, null, SessionListFilter.Recent)), reads)
+        assertEquals(setOf(ListRead.Asked(gateway.gatewayUrl, null, SessionListFilter.Recent), ListRead.Failed(SessionListFilter.Recent)), reads.toSet())
     }
 
     @Test

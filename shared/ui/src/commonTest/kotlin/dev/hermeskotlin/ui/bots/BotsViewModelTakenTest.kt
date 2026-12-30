@@ -381,7 +381,7 @@ class BotsViewModelTakenTest {
             historyStarted.await()
             assertFalse(vm.state.value.loading, "The roster must load while history is suspended")
             assertEquals(listOf("work"), vm.state.value.all.map { it.name })
-            assertTrue(socket.sent("session.list").isNotEmpty())
+            assertTrue(socket.sent("projects.list").isNotEmpty())
             assertTrue(vm.state.value.unread.isEmpty())
 
             reply.complete("""{"session_id":"chat","messages":[{"role":"assistant","content":"Done.","timestamp":1100}]}""")
