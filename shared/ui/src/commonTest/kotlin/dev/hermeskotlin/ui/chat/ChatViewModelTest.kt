@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModelStore
 import dev.hermeskotlin.core.bots.BotsApi
 import dev.hermeskotlin.core.auth.AuthApi
 import dev.hermeskotlin.core.auth.PersistentCookiesStorage
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import dev.hermeskotlin.core.chat.ChatHost
 import dev.hermeskotlin.core.chat.ChatMessage
@@ -35,6 +36,7 @@ import dev.hermeskotlin.core.slash.SlashApi
 import dev.hermeskotlin.core.storage.InMemoryKeyValueStore
 import dev.hermeskotlin.core.storage.KeyValueStore
 import dev.hermeskotlin.core.voice.AudioApi
+import dev.hermeskotlin.core.voice.DeviceDictation
 import dev.hermeskotlin.core.voice.NoDeviceDictation
 import dev.hermeskotlin.core.voice.Recording
 import dev.hermeskotlin.core.voice.SpeechPlayer
@@ -56,12 +58,14 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.test.runCurrent
@@ -477,6 +481,10 @@ class ChatViewModelTest {
         authority: Boolean = false,
         runningSend: RunningSend = RunningSend.Steer,
         hideKeyboardAfterSend: Boolean = true,
+        appScope: CoroutineScope = scope,
+        /** Of another window than the app's own. */
+        window: ViewModelStore = viewModels,
+        deviceDictation: DeviceDictation = NoDeviceDictation,
         answer: (String) -> String? = { null },
     ): Pair<ChatViewModel, ChatHost> {
         val cookies = PersistentCookiesStorage(InMemoryKeyValueStore())
@@ -501,16 +509,16 @@ class ChatViewModelTest {
             connection, chatHost, lastChats, drafts,
             ModelsApi(connection), MediaApi(client), SlashApi(connection), sessions, ProfilesApi(client),
             SettingsStore(InMemoryKeyValueStore(), scope).apply { update { it.copy(runningSend = runningSend, hideKeyboardAfterSend = hideKeyboardAfterSend) } }, PetApi(connection), JourneyApi(client), AudioApi(client),
-            NoRecorder, NoPlayer, scope, BotsApi(connection), { null },
+            NoRecorder, NoPlayer, appScope, BotsApi(connection), { null },
             object : VoiceKeepAlive {
                 override fun hold(onEnd: () -> Unit, onLost: () -> Unit) = false
                 override fun release() = Unit
             },
-            NoDeviceDictation,
+            deviceDictation,
             { _, _ -> null },
             seen = seenStore,
         )
-        viewModels.put("chat", vm)
+        window.put("chat", vm)
         return vm to chatHost
     }
 
@@ -643,6 +651,10 @@ class ChatViewModelTest {
         vm.open(ChatTarget(gateway, null, null, nonce = 1, draft = ComposeDraft(text = "shared")))
 
         assertEquals("shared", vm.composer.text.toString())
+        // Nor does the earlier one come back with it later.
+        opens(vm, stored)
+        opens(vm, ChatTarget(gateway, null, null, nonce = 2))
+        assertEquals("shared", vm.composer.text.toString())
     }
 
     @Test
@@ -668,6 +680,556 @@ class ChatViewModelTest {
         vm.open(ChatTarget(gateway, null, null, nonce = 2, draft = ComposeDraft(attachments = listOf(attachment("p")))))
 
         assertEquals(listOf("p"), vm.attachments.value.map { it.id })
+    }
+
+    /** What is typed and attached in the open chat. */
+    private val ChatViewModel.holds get() = composer.text.toString() to attachments.value.map { it.id }
+
+    /** Opens [chat] and lets it settle, as the app does when the greeting has it [given] the open one's text and files. */
+    private fun TestScope.opens(vm: ChatViewModel, chat: ChatTarget, given: Boolean = false) {
+        if (given) vm.give { chat }
+        vm.open(chat)
+        runCurrent()
+    }
+
+    @Test
+    fun whatWasTypedAndAttachedGoesAlongWhenTheNewChatIsGivenToAnotherProfile() = runTest(dispatcher) {
+        val drafts = DraftStore(InMemoryKeyValueStore())
+        val (vm, _) = viewModel(drafts)
+        opens(vm, ChatTarget(gateway, null, null, nonce = 1))
+        vm.composer.setTextAndPlaceCursorAtEnd("half typed")
+        vm.addAttachments(listOf(attachment("a")))
+
+        opens(vm, ChatTarget(gateway, null, null, nonce = 2, profile = "work"), given = true)
+        assertEquals("half typed" to listOf("a"), vm.holds)
+
+        // It is that one's draft from then on, and no longer the first one's.
+        assertEquals(listOf(null, "half typed"), listOf(null, "work").map { drafts.get(gateway.gatewayUrl, null, it) })
+        opens(vm, ChatTarget(gateway, null, null, nonce = 3))
+        assertEquals("" to emptyList(), vm.holds)
+        opens(vm, ChatTarget(gateway, null, null, nonce = 4, profile = "work"))
+        assertEquals("half typed" to listOf("a"), vm.holds)
+    }
+
+    @Test
+    fun whatGoesAlongComesAfterWhatWasLeftUnsentThere() = runTest(dispatcher) {
+        val drafts = DraftStore(InMemoryKeyValueStore())
+        drafts.set(gateway.gatewayUrl, null, "left there", "work")
+        val (vm, _) = viewModel(drafts)
+        opens(vm, ChatTarget(gateway, null, null, nonce = 1))
+        vm.composer.setTextAndPlaceCursorAtEnd("half typed")
+
+        opens(vm, ChatTarget(gateway, null, null, nonce = 2, profile = "work"), given = true)
+        assertEquals("left there\nhalf typed", vm.composer.text.toString())
+        assertEquals("left there\nhalf typed", drafts.get(gateway.gatewayUrl, null, "work"))
+    }
+
+    @Test
+    fun nothingGoesAlongToAnyOtherChatThanTheOneItWasGivenTo() = runTest(dispatcher) {
+        val (vm, _) = viewModel()
+        val first = ChatTarget(gateway, null, null, nonce = 1)
+        opens(vm, first)
+        vm.composer.setTextAndPlaceCursorAtEnd("only for work")
+        vm.addAttachments(listOf(attachment("a")))
+
+        // Another chat opens before that one does.
+        val given = ChatTarget(gateway, null, null, nonce = 2, profile = "work")
+        vm.give { given }
+        opens(vm, ChatTarget(gateway, null, null, nonce = 3, profile = "ops"))
+        assertEquals("" to emptyList(), vm.holds)
+        // Nor does it to a later one of the profile it was meant for.
+        opens(vm, given.copy(nonce = 4))
+        assertEquals("" to emptyList(), vm.holds)
+
+        opens(vm, first.copy(nonce = 5))
+        assertEquals("only for work" to listOf("a"), vm.holds)
+        opens(vm, ChatTarget(gateway, "s1", "Chat"))
+        assertEquals("" to emptyList(), vm.holds)
+    }
+
+    /** The drafts on [disk], where [profile]'s are written only once [write] is there, and read only once [read] is. */
+    private fun slowly(
+        disk: KeyValueStore, profile: String, write: CompletableDeferred<Unit>? = null, read: CompletableDeferred<Unit>? = null,
+    ) = DraftStore(object : KeyValueStore by disk {
+        override suspend fun put(key: String, value: String) {
+            if (key.endsWith("#$profile")) write?.await()
+            disk.put(key, value)
+        }
+        override suspend fun get(key: String): String? {
+            if (key.endsWith("#$profile")) read?.await()
+            return disk.get(key)
+        }
+    })
+
+    /** What is saved on [disk] as the new chat's draft of each of these profiles. */
+    private suspend fun saved(disk: KeyValueStore, vararg profiles: String?) =
+        DraftStore(disk).let { next -> profiles.map { next.get(gateway.gatewayUrl, null, it) } }
+
+    @Test
+    fun aDraftTypedWhileTheOneBeforeStillMovesStays() = runTest(dispatcher) {
+        val disk = InMemoryKeyValueStore()
+        val write = CompletableDeferred<Unit>()
+        val (vm, _) = viewModel(slowly(disk, "work", write = write))
+        opens(vm, ChatTarget(gateway, null, null, nonce = 1))
+        vm.composer.setTextAndPlaceCursorAtEnd("for work")
+        opens(vm, ChatTarget(gateway, null, null, nonce = 2, profile = "work"), given = true)
+
+        // Back in the first one before that is saved, something else is typed and left there.
+        opens(vm, ChatTarget(gateway, null, null, nonce = 3))
+        vm.composer.setTextAndPlaceCursorAtEnd("for myself")
+        advanceTimeBy(1_000)
+        opens(vm, ChatTarget(gateway, "s1", "Chat"))
+        write.complete(Unit)
+        runCurrent()
+
+        assertEquals(listOf("for myself", "for work"), saved(disk, null, "work"))
+    }
+
+    @Test
+    fun whatWasGivenIsStillThereWhenItsNewChatIsLeftAndOpenedAgainBeforeItIsSaved() = runTest(dispatcher) {
+        val disk = InMemoryKeyValueStore()
+        DraftStore(disk).set(gateway.gatewayUrl, null, "left there", "work")
+        val write = CompletableDeferred<Unit>()
+        val (vm, _) = viewModel(slowly(disk, "work", write = write))
+        opens(vm, ChatTarget(gateway, null, null, nonce = 1, profile = "work"))
+        opens(vm, ChatTarget(gateway, null, null, nonce = 2))
+        vm.composer.setTextAndPlaceCursorAtEnd("for work")
+        vm.addAttachments(listOf(attachment("a")))
+
+        opens(vm, ChatTarget(gateway, null, null, nonce = 3, profile = "work"), given = true)
+        opens(vm, ChatTarget(gateway, "s1", "Chat"))
+        opens(vm, ChatTarget(gateway, null, null, nonce = 4, profile = "work"))
+        opens(vm, ChatTarget(gateway, "s1", "Chat"))
+        write.complete(Unit)
+        runCurrent()
+
+        assertEquals(listOf(null, "left there\nfor work"), saved(disk, null, "work"))
+        opens(vm, ChatTarget(gateway, null, null, nonce = 5, profile = "work"))
+        assertEquals("left there\nfor work" to listOf("a"), vm.holds)
+    }
+
+    @Test
+    fun givenOnToAThirdProfileAtOnceItAllGoesThere() = runTest(dispatcher) {
+        val disk = InMemoryKeyValueStore()
+        DraftStore(disk).set(gateway.gatewayUrl, null, "left there", "work")
+        val read = CompletableDeferred<Unit>()
+        val (vm, _) = viewModel(slowly(disk, "work", read = read))
+        connection.start(gateway.gatewayUrl)
+        vm.connectionState.first { it is ConnectionState.Connected }
+        opens(vm, ChatTarget(gateway, null, null, nonce = 1))
+        vm.composer.setTextAndPlaceCursorAtEnd("half typed")
+        vm.addAttachments(listOf(attachment("a")))
+
+        // What was left unsent in the second is still being read as it is given to the third.
+        opens(vm, ChatTarget(gateway, null, null, nonce = 2, profile = "work"), given = true)
+        opens(vm, ChatTarget(gateway, null, null, nonce = 3, profile = "ops"), given = true)
+        // Nor is it sent there without its text.
+        vm.send(null)
+        runCurrent()
+        assertEquals(emptyList(), sent.filter { "session.create" in it || "prompt.submit" in it })
+        read.complete(Unit)
+        runCurrent()
+
+        assertEquals("left there\nhalf typed" to listOf("a"), vm.holds)
+        assertEquals(listOf(null, null, "left there\nhalf typed"), saved(disk, null, "work", "ops"))
+    }
+
+    @Test
+    fun closedWhileWhatWasGivenIsStillBeingSavedItIsNotLost() = runTest(dispatcher) {
+        val disk = InMemoryKeyValueStore()
+        DraftStore(disk).set(gateway.gatewayUrl, null, "left there", "work")
+        val write = CompletableDeferred<Unit>()
+        val (vm, _) = viewModel(slowly(disk, "work", write = write))
+        opens(vm, ChatTarget(gateway, null, null, nonce = 1))
+        vm.composer.setTextAndPlaceCursorAtEnd("for work")
+        opens(vm, ChatTarget(gateway, null, null, nonce = 2, profile = "work"), given = true)
+        viewModels.clear()
+        write.complete(Unit)
+        runCurrent()
+
+        assertEquals(listOf(null, "left there\nfor work"), saved(disk, null, "work"))
+    }
+
+    @Test
+    fun whatWasLeftIsThereWhenItsChatIsOpenedAgainAtOnce() = runTest(dispatcher) {
+        // The app's own work gets its turn later than the screen's.
+        val later = CoroutineScope(backgroundScope.coroutineContext + StandardTestDispatcher(testScheduler))
+        val (vm, _) = viewModel(appScope = later)
+        vm.open(ChatTarget(gateway, null, null, nonce = 1))
+        vm.composer.setTextAndPlaceCursorAtEnd("half typed")
+        vm.open(ChatTarget(gateway, "s1", "Chat"))
+        vm.open(ChatTarget(gateway, null, null, nonce = 2))
+
+        assertEquals("half typed", vm.composer.text.toString())
+    }
+
+    @Test
+    fun closedBeforeItsDraftIsReadAChatKeepsWhatWasTypedMeanwhile() = runTest(dispatcher) {
+        val disk = InMemoryKeyValueStore()
+        DraftStore(disk).set(gateway.gatewayUrl, null, "left there", "work")
+        val read = CompletableDeferred<Unit>()
+        val (vm, _) = viewModel(slowly(disk, "work", read = read))
+        opens(vm, ChatTarget(gateway, null, null, nonce = 1, profile = "work"))
+        vm.composer.setTextAndPlaceCursorAtEnd("typed at once")
+        viewModels.clear()
+        read.complete(Unit)
+        runCurrent()
+
+        assertEquals(listOf("left there\ntyped at once"), saved(disk, "work"))
+    }
+
+    @Test
+    fun whatIsTypedBeforeADraftIsReadGoesAfterIt() = runTest(dispatcher) {
+        val disk = InMemoryKeyValueStore()
+        DraftStore(disk).set(gateway.gatewayUrl, null, "left there", "work")
+        val read = CompletableDeferred<Unit>()
+        val (vm, _) = viewModel(slowly(disk, "work", read = read))
+        val work = ChatTarget(gateway, null, null, nonce = 1, profile = "work")
+        opens(vm, work)
+        vm.composer.setTextAndPlaceCursorAtEnd("first")
+        opens(vm, ChatTarget(gateway, "s1", "Chat"))
+        opens(vm, work.copy(nonce = 2))
+        vm.composer.setTextAndPlaceCursorAtEnd("second")
+        read.complete(Unit)
+        runCurrent()
+
+        assertEquals("left there\nfirst\nsecond", vm.composer.text.toString())
+        advanceTimeBy(1_000)
+        assertEquals(listOf("left there\nfirst\nsecond"), saved(disk, "work"))
+    }
+
+    /** Types [text] and waits until it is saved. */
+    private fun TestScope.types(vm: ChatViewModel, text: String) {
+        vm.composer.setTextAndPlaceCursorAtEnd(text)
+        Snapshot.sendApplyNotifications()
+        advanceTimeBy(1_000)
+    }
+
+    /**
+     * The app's own window and another, on the same drafts, with a new chat of the launch profile open in the first and one of
+     * [profile] in the other. [test] ends with what is saved for the launch profile's new chat and for work's.
+     */
+    private fun inTwoWindows(profile: String?, test: suspend TestScope.(main: ChatViewModel, other: ChatViewModel, close: () -> Unit) -> Pair<String?, String?>) =
+        runTest(dispatcher) {
+            val disk = InMemoryKeyValueStore()
+            val drafts = DraftStore(disk)
+            val window = ViewModelStore()
+            val (main, _) = viewModel(drafts)
+            val (other, _) = viewModel(drafts, window = window)
+            opens(main, ChatTarget(gateway, null, null, nonce = 1))
+            opens(other, ChatTarget(gateway, null, null, nonce = 100, profile = profile))
+            val (own, work) = test(main, other) { window.clear() }
+            window.clear()
+            opens(main, stored)
+            runCurrent()
+            assertEquals(listOf(own, work), saved(disk, null, "work"))
+        }
+
+    private val toWork = ChatTarget(gateway, null, null, nonce = 2, profile = "work")
+    private val stored = ChatTarget(gateway, "s1", "Chat")
+
+    @Test
+    fun aNewChatLeftEmptyInAnotherWindowDoesNotEraseWhatItsProfileWasGiven() {
+        for (closedFirst in listOf(true, false)) inTwoWindows("work") { main, _, close ->
+            types(main, "for work")
+            if (closedFirst) close()
+            opens(main, toWork, given = true)
+            opens(main, stored)
+            close()
+            null to "for work"
+        }
+    }
+
+    @Test
+    fun whatAnotherWindowTypedInTheNewChatStaysThereWhenItIsGivenAway() {
+        for (closedFirst in listOf(true, false)) inTwoWindows(null) { main, other, close ->
+            types(other, "of the other window")
+            if (closedFirst) close()
+            opens(main, toWork, given = true)
+            assertEquals("", main.composer.text.toString())
+            "of the other window" to null
+        }
+    }
+
+    @Test
+    fun typedInBothWindowsBothStay() {
+        // Whichever goes on, and whichever is closed first.
+        for (closedFirst in listOf(true, false)) inTwoWindows("work") { main, other, close ->
+            types(other, "of the other")
+            types(main, "for work")
+            opens(main, toWork, given = true)
+            assertEquals("of the other\nfor work", main.composer.text.toString())
+            types(other, "of the other, and more")
+            if (closedFirst) close() else opens(main, stored)
+            null to "of the other, and more\nfor work"
+        }
+        inTwoWindows("work") { main, other, _ ->
+            types(main, "for work")
+            opens(main, toWork, given = true)
+            types(other, "of the other")
+            types(main, "for work, and more")
+            null to "for work, and more\nof the other"
+        }
+    }
+
+    @Test
+    fun whatAWindowOnlyReadIsNotSavedAgainAfterItWasSentOrGivenAwayInAnother() = runTest(dispatcher) {
+        val disk = InMemoryKeyValueStore()
+        val drafts = DraftStore(disk)
+        val window = ViewModelStore()
+        val (main, _) = viewModel(drafts)
+        opens(main, ChatTarget(gateway, null, null, nonce = 1))
+        types(main, "for work")
+        val (other, _) = viewModel(drafts, window = window)
+        opens(other, ChatTarget(gateway, null, null, nonce = 100))
+        assertEquals("for work", other.composer.text.toString())
+        opens(main, toWork, given = true)
+        window.clear()
+        runCurrent()
+        assertEquals(listOf(null, "for work"), saved(disk, null, "work"))
+    }
+
+    @Test
+    fun aDraftFinishedInAnotherWindowStaysAsItIsWhateverThisOneDoesWithWhatItHad() {
+        val plan = "Make a plan\nDo not publish\nSend it for review"
+        for (given in listOf(false, true)) runTest(dispatcher) {
+            val disk = InMemoryKeyValueStore()
+            val drafts = DraftStore(disk)
+            val window = ViewModelStore()
+            val (main, _) = viewModel(drafts)
+            opens(main, ChatTarget(gateway, null, null, nonce = 1))
+            types(main, "Do not publish")
+            val (other, _) = viewModel(drafts, window = window)
+            opens(other, ChatTarget(gateway, null, null, nonce = 100))
+            assertEquals("Do not publish", other.composer.text.toString())
+            types(other, plan)
+            window.clear()
+
+            if (given) opens(main, toWork, given = true) else types(main, "New task")
+            opens(main, stored)
+            assertEquals(if (given) listOf(plan, "Do not publish") else listOf("$plan\nNew task", null), saved(disk, null, "work"))
+        }
+    }
+
+    /** A photo is taken for the open chat, and read once this is completed; cancelled as the app's pickers are with their chat. */
+    private fun TestScope.takesPhoto(vm: ChatViewModel): CompletableDeferred<Unit> {
+        val read = CompletableDeferred<Unit>()
+        vm.reading(backgroundScope.launch { read.await(); vm.addAttachments(listOf(attachment("photo"))) })
+        return read
+    }
+
+    @Test
+    fun aNewChatIsGivenAwayOnceItsPhotoIsReadAndNotSentMeanwhile() = runTest(dispatcher) {
+        val (vm, _) = viewModel()
+        connection.start(gateway.gatewayUrl)
+        vm.connectionState.first { it is ConnectionState.Connected }
+        val first = ChatTarget(gateway, null, null, nonce = 1)
+        opens(vm, first)
+        vm.composer.setTextAndPlaceCursorAtEnd("look at this")
+        val read = takesPhoto(vm)
+        var given = 0
+        vm.give { toWork.also { given++ } }
+        vm.send(null)
+        // Its own profile's name comes in, which leaves it the chat it is.
+        opens(vm, first.copy(profile = "default", launchByName = true))
+        vm.send(null)
+        runCurrent()
+        assertEquals(0 to emptyList(), given to sent.filter { "session.create" in it || "prompt.submit" in it })
+
+        read.complete(Unit)
+        runCurrent()
+        assertEquals(1, given)
+        opens(vm, toWork)
+        assertEquals("look at this" to listOf("photo"), vm.holds)
+    }
+
+    @Test
+    fun aPhotoThatIsOneTooManyWhereItsChatGoesStaysWithTheRestOfIt() {
+        for ((there, here) in listOf(9 to 0, 10 to 0, 9 to 2)) runTest(dispatcher) {
+            val (vm, _) = viewModel()
+            val left = (1..there).map { "left$it" }
+            val mine = (1..here).map { "mine$it" } + "photo"
+            opens(vm, toWork)
+            vm.addAttachments(left.map(::attachment))
+            opens(vm, ChatTarget(gateway, null, null, nonce = 3))
+            vm.composer.setTextAndPlaceCursorAtEnd("look at this")
+            vm.addAttachments(mine.dropLast(1).map(::attachment))
+            val read = takesPhoto(vm)
+            vm.give { toWork.copy(nonce = 4) }
+            read.complete(Unit)
+            runCurrent()
+            opens(vm, toWork.copy(nonce = 4))
+
+            val fits = there + mine.size <= OutgoingAttachment.MAX_COUNT
+            assertEquals(if (fits) "look at this" to left + mine else "" to left, vm.holds)
+            assertEquals(ComposerNotice.TooManyAttachments(OutgoingAttachment.MAX_COUNT).takeUnless { fits }, vm.attachmentError.value)
+            opens(vm, ChatTarget(gateway, null, null, nonce = 5))
+            assertEquals(if (fits) "" to emptyList() else "look at this" to mine, vm.holds)
+        }
+    }
+
+    @Test
+    fun aNewChatStaysWhereItIsWhenItsPhotoTakesTooLongAndCanBeSentThen() = runTest(dispatcher) {
+        val (vm, _) = viewModel()
+        connection.start(gateway.gatewayUrl)
+        vm.connectionState.first { it is ConnectionState.Connected }
+        opens(vm, ChatTarget(gateway, null, null, nonce = 1))
+        vm.composer.setTextAndPlaceCursorAtEnd("look at this")
+        takesPhoto(vm)
+        vm.give { error("the photo isn't read") }
+        advanceTimeBy(31_000)
+        vm.send(null)
+        runCurrent()
+        assertEquals(1, sent.count { "session.create" in it })
+    }
+
+    @Test
+    fun aChatOpenedMeanwhileIsNotHeldUpByWhatIsReadForTheOneBefore() = runTest(dispatcher) {
+        val (vm, _) = viewModel()
+        connection.start(gateway.gatewayUrl)
+        vm.connectionState.first { it is ConnectionState.Connected }
+        opens(vm, ChatTarget(gateway, null, null, nonce = 1))
+        // A read that ends only when it gets there, though its chat was left.
+        val end = CompletableDeferred<Unit>()
+        val read = backgroundScope.launch { withContext(NonCancellable) { end.await() } }
+        vm.reading(read)
+        vm.give { error("another chat is open") }
+        read.cancel()
+        opens(vm, ChatTarget(gateway, null, null, nonce = 3, profile = "ops"))
+        vm.composer.setTextAndPlaceCursorAtEnd("for ops")
+        vm.send(null)
+        runCurrent()
+        assertEquals(1, sent.count { "session.create" in it })
+
+        opens(vm, ChatTarget(gateway, null, null, nonce = 4))
+        vm.composer.setTextAndPlaceCursorAtEnd("for work")
+        opens(vm, toWork.copy(nonce = 5), given = true)
+        assertEquals("for work" to emptyList(), vm.holds)
+        end.complete(Unit)
+        runCurrent()
+    }
+
+    @Test
+    fun whatIsBeingDictatedGoesAlongOnceItIsWrittenDown() = runTest(dispatcher) {
+        val finished = CompletableDeferred<Unit>()
+        val written = CompletableDeferred<Unit>()
+        val (vm, _) = viewModel(deviceDictation = object : DeviceDictation {
+            override fun available() = true
+            override suspend fun listen(onPartial: (String) -> Unit, onLevel: (Float) -> Unit): String {
+                onPartial("ask them")
+                finished.await()
+                written.await()
+                return "ask them about the invoice"
+            }
+            override fun finish() { finished.complete(Unit) }
+        })
+        opens(vm, ChatTarget(gateway, null, null, nonce = 1))
+        vm.toggleDictation()
+        runCurrent()
+        assertEquals("ask them", vm.composer.text.toString())
+
+        var given = false
+        vm.give { toWork.also { given = true } }
+        runCurrent()
+        assertTrue(finished.isCompleted)
+        assertTrue(!given)
+        written.complete(Unit)
+        runCurrent()
+        assertTrue(given)
+        opens(vm, toWork)
+        assertEquals("ask them about the invoice", vm.composer.text.toString())
+    }
+
+    @Test
+    fun aPictureStillBeingPastedIsWaitedForToo() = runTest(dispatcher) {
+        val (vm, _) = viewModel()
+        val first = ChatTarget(gateway, null, null, nonce = 1)
+        opens(vm, first)
+        val read = CompletableDeferred<Unit>()
+        vm.pasteImages(first) { listOf(attachment("photo")).also { read.await() } to null }
+        vm.give { toWork }
+        val named = async { vm.composerSettled() }
+        runCurrent()
+        assertTrue(named.isActive)
+        read.complete(Unit)
+        runCurrent()
+        assertTrue(named.isCompleted)
+        opens(vm, toWork)
+        assertEquals("" to listOf("photo"), vm.holds)
+    }
+
+    @Test
+    fun givenToTheSameProfileByItsNameTheDraftStaysTheOneItIs() = runTest(dispatcher) {
+        val drafts = DraftStore(InMemoryKeyValueStore())
+        val (vm, _) = viewModel(drafts)
+        opens(vm, ChatTarget(gateway, null, null, nonce = 1))
+        vm.composer.setTextAndPlaceCursorAtEnd("half typed")
+        vm.addAttachments(listOf(attachment("a")))
+        advanceTimeBy(1_000)
+
+        opens(vm, ChatTarget(gateway, null, null, nonce = 2, profile = "default", launchByName = true), given = true)
+        assertEquals("half typed" to listOf("a"), vm.holds)
+        assertEquals("half typed", drafts.get(gateway.gatewayUrl, null))
+        advanceTimeBy(1_000)
+        assertEquals("half typed", drafts.get(gateway.gatewayUrl, null))
+    }
+
+    @Test
+    fun withMoreFilesThanAMessageTakesNothingGoesAlong() = runTest(dispatcher) {
+        val (vm, _) = viewModel()
+        val work = ChatTarget(gateway, null, null, nonce = 1, profile = "work")
+        val left = (1..OutgoingAttachment.MAX_COUNT).map { attachment("f$it") }
+        opens(vm, work)
+        vm.composer.setTextAndPlaceCursorAtEnd("left there")
+        vm.addAttachments(left)
+        opens(vm, ChatTarget(gateway, null, null, nonce = 2))
+        vm.composer.setTextAndPlaceCursorAtEnd("look at this")
+        vm.addAttachments(listOf(attachment("photo")))
+
+        opens(vm, work.copy(nonce = 3), given = true)
+        assertEquals("left there" to left.map { it.id }, vm.holds)
+        assertEquals(ComposerNotice.TooManyAttachments(OutgoingAttachment.MAX_COUNT), vm.attachmentError.value)
+        vm.removeAttachment("f1")
+        opens(vm, ChatTarget(gateway, null, null, nonce = 4))
+        assertEquals("look at this" to listOf("photo"), vm.holds)
+
+        // With one less there it is as many as it takes.
+        opens(vm, work.copy(nonce = 5), given = true)
+        assertEquals("left there\nlook at this" to left.drop(1).map { it.id } + "photo", vm.holds)
+        assertNull(vm.attachmentError.value)
+    }
+
+    @Test
+    fun aNewChatThatGoesByItsProfilesNameIsMadeThereWhoeverTheGatewayRunsAs() = runTest(dispatcher) {
+        val (vm, _) = viewModel()
+        connection.start(gateway.gatewayUrl)
+        vm.connectionState.first { it is ConnectionState.Connected }
+        vm.open(ChatTarget(gateway, null, null, nonce = 1, profile = "default", launchByName = true))
+        vm.composer.setTextAndPlaceCursorAtEnd("for this one only")
+        vm.send(null)
+        val create = sent.map { Json.parseToJsonElement(it).jsonObject }.first { it["method"]?.jsonPrimitive?.content == "session.create" }
+        assertEquals("default", create["params"]?.jsonObject?.get("profile")?.jsonPrimitive?.content)
+    }
+
+    @Test
+    fun givenToAProfileWhileItIsNotKnownWhoseItWasTheFirstMessageGoesToThatOneWithAllThatWasTyped() {
+        // Whichever is picked, the gateway is asked by its name: it may run as any of them.
+        for (picked in listOf("default", "research")) runTest(dispatcher) {
+            sent.clear()
+            val (vm, _) = viewModel(answer = { if (it == "session.create") """{"session_id":"rt1"}""" else null })
+            connection.start(gateway.gatewayUrl)
+            vm.connectionState.first { it is ConnectionState.Connected }
+            opens(vm, ChatTarget(gateway, null, null, nonce = 1))
+            vm.composer.setTextAndPlaceCursorAtEnd("moving")
+            opens(vm, ChatTarget(gateway, null, null, nonce = 2, profile = picked), given = true)
+            vm.send(null)
+            runCurrent()
+            val frames = sent.map { Json.parseToJsonElement(it).jsonObject }
+            fun param(method: String, name: String) =
+                frames.first { it["method"]?.jsonPrimitive?.content == method }["params"]?.jsonObject?.get(name)?.jsonPrimitive?.content
+            assertEquals(picked, param("session.create", "profile"))
+            assertEquals("moving", param("prompt.submit", "text"))
+        }
     }
 
     @Test

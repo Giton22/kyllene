@@ -51,6 +51,7 @@ import com.composeunstyled.UnstyledIcon
 import dev.hermeskotlin.core.gateway.SavedGateway
 import dev.hermeskotlin.core.profiles.Profile
 import dev.hermeskotlin.core.projects.Project
+import dev.hermeskotlin.core.sessions.KnownProfile
 import com.composeunstyled.theme.Theme
 import dev.hermeskotlin.designsystem.accentSoft
 import dev.hermeskotlin.designsystem.accentText
@@ -66,7 +67,9 @@ import dev.hermeskotlin.designsystem.textSecondary
 import dev.hermeskotlin.designsystem.textTertiary
 import dev.hermeskotlin.designsystem.typography
 import dev.hermeskotlin.ui.resources.*
+import dev.hermeskotlin.ui.sessions.MenuPill
 import dev.hermeskotlin.ui.sessions.PROJECT_MENU_MAX_HEIGHT
+import dev.hermeskotlin.ui.sessions.ProfileChoices
 import dev.hermeskotlin.ui.sessions.projectIcon
 import org.jetbrains.compose.resources.stringResource
 
@@ -81,7 +84,7 @@ class GreetingPlaces(
     val profiles: List<Profile> = emptyList(),
     /** The chat's profile by name, the launch profile's name included. */
     val profile: String? = null,
-    /** The saved gateways. */
+    /** The saved gateways; with [owners], the others to go to. */
     val gateways: List<SavedGateway> = emptyList(),
     /** The chat's gateway, by [SavedGateway.url]. */
     val gateway: String? = null,
@@ -89,6 +92,14 @@ class GreetingPlaces(
     val onProject: (String?) -> Unit = {},
     val onProfile: (Profile) -> Unit = {},
     val onGateway: (SavedGateway) -> Unit = {},
+    /** The profile the chat is in, while the sidebar lists all of them and so doesn't say which one is in use. */
+    val owner: KnownProfile? = null,
+    /** The listed profiles it can be given to, its own among them; none while the sidebar lists the chats of one. */
+    val owners: List<KnownProfile> = emptyList(),
+    /** That list is on, but which profile the chat goes to isn't known yet, so the greeting names none. */
+    val ownerUnknown: Boolean = false,
+    val face: @Composable (KnownProfile, Dp) -> Unit = { _, _ -> },
+    val onOwner: (KnownProfile) -> Unit = {},
 ) {
     /** Some project to pick besides Home; without one the greeting asks as it always did. */
     val hasProjects: Boolean get() = projects.any { it.startsIn != null }
@@ -282,6 +293,50 @@ internal fun PlaceLine(places: GreetingPlaces?, text: String) {
             )
             UnstyledIcon(if (open) Lucide.ChevronUp else Lucide.ChevronDown, contentDescription = null, tint = tint, modifier = Modifier.size(14.dp))
         }
+    }
+}
+
+/** The menu of the profiles a new chat can be given to, and of the other gateways to go to, on [anchor]. */
+@Composable
+internal fun OwnerMenu(places: GreetingPlaces, modifier: Modifier = Modifier, anchor: @Composable (open: Boolean, onClick: () -> Unit) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    val owner = places.owner?.name
+    DropdownMenu(
+        expanded = open,
+        onExpandedChange = { open = it },
+        modifier = modifier,
+        alignment = AnchorAlignment.Start,
+        maxHeight = PROJECT_MENU_MAX_HEIGHT,
+        items = {
+            ProfileChoices(
+                places.owners,
+                face = places.face,
+                isPicked = { it.name == owner },
+                onPick = { if (it.name != owner) places.onOwner(it) },
+            )
+            places.gateways.forEach { gateway ->
+                MenuChoice(gateway.label, Lucide.Server, selected = false, onClick = { places.onGateway(gateway) })
+            }
+        },
+    ) { anchor(open) { open = !open } }
+}
+
+/**
+ * The profile a new chat goes to, under the question: its face and name, on the button that opens the others it can be given
+ * to instead. With other gateways to go to as well, it also says which gateway that is: [place]. [unnamed] is what it says
+ * while the profile isn't known.
+ */
+@Composable
+internal fun OwnerPill(places: GreetingPlaces, place: String?, unnamed: String) = OwnerMenu(places) { open, onClick ->
+    val owner = places.owner
+    MenuPill(
+        owner?.label ?: unnamed,
+        open,
+        onClickLabel = stringResource(Res.string.chat_greeting_choose_place),
+        onClick = onClick,
+        aside = place.takeIf { owner != null && places.gateways.isNotEmpty() },
+    ) { tint ->
+        if (owner != null) places.face(owner, 18.dp) else UnstyledIcon(Lucide.CircleUser, contentDescription = null, tint = tint, modifier = Modifier.size(18.dp))
     }
 }
 

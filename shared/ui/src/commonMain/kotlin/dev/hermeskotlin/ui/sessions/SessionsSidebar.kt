@@ -353,7 +353,7 @@ fun SessionsSidebar(
     openSessionId: String? = selectedId,
     /** Opens a chat, with how far it had been read when it has new messages since (null otherwise). */
     onOpenSession: (session: SessionSummary, readUpTo: Double?) -> Unit,
-    /** Opens a chat from the list of all profiles, or a new one in the profile that is narrowed to. */
+    /** Opens a chat from the list of all profiles, or a new one in one of them. */
     onOpenOf: (ChatTarget) -> Unit,
     /** The profile of the open chat, which [profile] isn't always: a bot's chat leaves the profile in use alone. */
     openProfile: String? = profile,
@@ -918,10 +918,9 @@ fun SessionsSidebar(
         val stored = profileToStore(picked, roster)
         if (stored != profile) onSwitchProfile(stored)
     }
-    // With the list narrowed to one profile, a new chat is that profile's.
     val startChat: (Project?) -> Unit = { project ->
-        val narrowedTo = allState.picked.singleOrNull()?.takeIf { allShown }?.let { name -> allState.profiles.find { it.name == name } }
-        if (narrowedTo != null) onOpenOf(all.target(gateway, narrowedTo, null, null)) else onNewChat(project.takeUnless { allShown })
+        val new = if (allShown) all.newChat(profile, launch) else null
+        if (new != null) onOpenOf(new) else onNewChat(project.takeUnless { allShown })
     }
     val profileFaces = rememberProfileFaces(allState.profiles, botsState.all, avatars)
     val openAccount = {

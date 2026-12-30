@@ -4,6 +4,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
 import dev.hermeskotlin.core.chat.OutgoingAttachment
+import kotlinx.coroutines.Job
 
 /** The platform pickers behind the composer's + button. Results arrive in the callbacks given to [rememberAttachmentPicker]. */
 interface AttachmentPicker {
@@ -46,11 +47,13 @@ expect fun Modifier.fileDrop(onHover: (Boolean) -> Unit = {}, onFiles: (List<Str
 /**
  * Pickers that read what the person chose into [OutgoingAttachment]s (photos scaled down for upload,
  * with a thumbnail) and hand them to [onPicked]; [onError] gets a sentence for anything that failed.
+ * [onReading] gets each read as it starts, which ends once its files were handed over.
  */
 @Composable
 expect fun rememberAttachmentPicker(
     onPicked: (List<OutgoingAttachment>) -> Unit,
     onError: (String) -> Unit,
+    onReading: (Job) -> Unit = {},
 ): AttachmentPicker
 
 /** Decodes an encoded image, sampled down to about [maxEdge] px on its long side; null when it can't be read. */

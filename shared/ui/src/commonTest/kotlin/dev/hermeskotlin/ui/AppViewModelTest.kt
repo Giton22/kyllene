@@ -85,6 +85,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertSame
@@ -321,6 +322,98 @@ class AppViewModelTest {
         vm.openOf(ours)
         vm.newInPlace()
         assertEquals(Triple(null, "default", null), open())
+    }
+
+    @Test
+    fun eachNewChatOpenedInAProfileIsToldByWhatItOpensAs() = runTest {
+        gateways.save(home)
+        signedIn(home)
+        val vm = viewModel()
+        vm.awaitChat(home)
+        val theirs = ChatTarget(home, null, null, profile = "work")
+        val first = assertNotNull(vm.openOf(theirs))
+        assertEquals(first, vm.target())
+        assertEquals(vm.openOf(theirs), vm.target())
+        assertNotEquals(first, vm.target())
+        // One on a gateway that isn't the open one opens nothing.
+        val open = vm.target()
+        assertNull(vm.openOf(ChatTarget(work, null, null, profile = "work")))
+        assertEquals(open, vm.target())
+        // Nor does one that the open new chat was to go on as, when another is open by then.
+        val next = assertNotNull(vm.openOf(theirs, inPlaceOf = open))
+        assertNull(vm.openOf(theirs, inPlaceOf = open))
+        assertEquals(next, vm.target())
+    }
+
+    /** The sidebar was left on all profiles of [home], the launch one of which is "default"; or with [on] false, on one. */
+    private suspend fun listsAllProfiles(on: Boolean = true) = listPrefs.edit { saved ->
+        val left = AllProfilesGateway(on, listOf(KnownProfile("default"), KnownProfile("work")), launch = "default")
+        saved.copy(allProfiles = saved.allProfiles.copy(byGateway = mapOf(home.gatewayUrl.value to left)))
+    }
+
+    @Test
+    fun whereTheSidebarListsAllProfilesANewChatGoesByItsProfilesName() = runTest {
+        gateways.save(home)
+        signedIn(home)
+        listsAllProfiles()
+        val vm = viewModel()
+        vm.awaitChat(home)
+        fun open() = vm.target().let { Triple(it.storedSessionId, it.profile, it.keptIn) }
+        val ours = Triple(null, "default", null)
+        // The one the app starts with, and whichever way another is made: from the chat's own button, a share, an Inbox report.
+        assertEquals(ours, open())
+        callSettings.settings.filterNotNull().first()
+        vm.openSession("s1", "Listed")
+        vm.newChat()
+        assertEquals(ours, open())
+        vm.newChat(ComposeDraft(text = "shared"))
+        assertEquals(ours to "shared", open() to vm.target().draft?.text)
+        vm.openSession("s1", "Listed")
+        vm.newInPlace()
+        assertEquals(ours, open())
+        assertTrue(vm.openReportChat(ReportChat(home.gatewayUrl.value, "default", "Report", draft = ComposeDraft(text = "report")), launch = "default"))
+        assertEquals(ours to "report", open() to vm.target().draft?.text)
+        assertTrue(vm.openReportChat(ReportChat(home.gatewayUrl.value, "work", "Report", draft = ComposeDraft(text = "report")), launch = "default"))
+        assertEquals(Triple(null, "work", "work"), open())
+
+        // One of another profile has its name already, and with one profile in the sidebar the launch one goes by none.
+        vm.openOf(ChatTarget(home, null, null, profile = "work"))
+        vm.newChat()
+        assertEquals(Triple(null, "work", "work"), open())
+        listsAllProfiles(on = false)
+        vm.switchProfile(null, fresh = true)
+        vm.newChat()
+        assertEquals(Triple(null, null, null), open())
+    }
+
+    @Test
+    fun anEmptyNewChatTakesTheNameOnceTheSidebarListsAllProfiles() = runTest {
+        gateways.save(home)
+        signedIn(home)
+        val vm = viewModel()
+        vm.awaitChat(home)
+        callSettings.settings.filterNotNull().first()
+        vm.newChat()
+        val before = vm.target()
+        assertNull(before.profile)
+
+        // Not one that something was picked for, which would be lost.
+        val picked = chatHost.open(home.gatewayUrl, null, null)
+        picked.setModel("sample-model", "sample-provider")
+        vm.nameNewChat("default")
+        assertEquals(before, vm.target())
+
+        chatHost.open(home.gatewayUrl, null, null)
+        vm.nameNewChat("default")
+        assertEquals(before.copy(profile = "default", launchByName = true), vm.target())
+
+        // A stored chat stays the one it is, and so does a new one of another profile.
+        vm.openSession("s1", "Listed")
+        vm.nameNewChat("default")
+        assertNull(vm.target().profile)
+        vm.openOf(ChatTarget(home, null, null, profile = "work"))
+        vm.nameNewChat("default")
+        assertEquals("work", vm.target().profile)
     }
 
     @Test

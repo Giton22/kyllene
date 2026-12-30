@@ -720,6 +720,37 @@ class AllChatsViewModelTest {
         assertEquals(1, fake.rows["research"]?.size)
     }
 
+    @Test
+    fun aNewChatFromTheListIsOfAProfileInItByNameWhoeverTheGatewayRunsAs() = runTest(dispatcher) {
+        opened()
+
+        // The next launch. Meanwhile the gateway was started again, as the other profile, and doesn't say so.
+        fake.runsAs = "research"
+        fake.saysRunsAs = false
+        val vm = viewModel()
+        backgroundScope.launch { vm.state.collect {} }
+        vm.bind(gateway)
+        settle()
+        /** What New chat opens with [inUse] in use, by its name and the one its draft is kept under. */
+        fun new(inUse: String?, launch: String? = null) = vm.newChat(inUse, launch)?.let { it.profile to it.keptIn }
+        fun only(profile: String) {
+            vm.pick(null)
+            vm.pick(vm.profile(profile))
+        }
+        assertEquals("default" to null, new(null))
+        // Nor is it of the one the gateway runs as, once that has said so: the launch profile's chats are kept under no name.
+        assertEquals("default" to null, new(null, launch = "research"))
+        assertEquals("research" to "research", new("research"))
+        // The one that is hidden isn't in the list, so it is of another.
+        assertEquals("default" to null, new("lab"))
+        only("default")
+        assertEquals("default" to null, new(null))
+        assertEquals("default" to null, new("research"))
+        only("research")
+        assertEquals("research" to "research", new(null))
+        assertEquals("research" to "research", new(null, launch = "research"))
+    }
+
     /** Runs until the gateway is in reach, or out of it, and no further. */
     private fun TestScope.untilLinked(up: Boolean = true) {
         while (connection.state.value is ConnectionState.Connected != up) advanceTimeBy(1)

@@ -8,10 +8,13 @@ import dev.hermeskotlin.core.projects.Project
 import dev.hermeskotlin.core.sessions.KnownProfile
 import dev.hermeskotlin.core.sessions.SessionListFilter
 import dev.hermeskotlin.core.sessions.SessionSummary
+import dev.hermeskotlin.ui.chat.BotIdentity
+import dev.hermeskotlin.ui.chat.ChatTarget
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -59,6 +62,71 @@ class AllChatsTest {
         assertEquals(none, setOf("a").picking(a, profiles))
         assertEquals(none, setOf("a", "b").picking(c, profiles))
         assertEquals(none, setOf("a", "b").picking(null, profiles))
+    }
+
+    @Test
+    fun aNewChatFromTheListIsOfAProfileThatIsInIt() {
+        val (a, b) = profiles
+        val hidden = profiles[2].copy(hidden = true)
+        val state = AllChatsUiState(on = true, gateway = url, profiles = listOf(a, b, hidden))
+        // The one in use, when it is.
+        assertEquals(b, state.startsIn("b"))
+        assertEquals(b, state.copy(picked = setOf("a", "b")).startsIn("b"))
+        assertEquals(a, state.startsIn("c"))
+        assertEquals(b, state.copy(picked = setOf("b")).startsIn("a"))
+        // It isn't known yet which that is.
+        assertNull(state.startsIn(null))
+        assertEquals(b, state.copy(picked = setOf("b")).startsIn(null))
+        // With all of them hidden there is none to be of.
+        assertNull(state.copy(profiles = listOf(hidden)).startsIn("c"))
+    }
+
+    @Test
+    fun aChatIsOfTheProfileItNamesElseOfTheOneItsGatewayRunsAs() {
+        val gateway = SavedGateway("https://hermes.example.ts.net")
+        val listed = ListedProfiles(on = true, gateway = gateway.gatewayUrl, profiles = profiles, launch = "a")
+        fun ownerOf(profile: String?, runsAs: String? = null, bot: BotIdentity? = null, id: String? = "s1", of: ListedProfiles = listed) =
+            of.ownerOf(ChatTarget(gateway, id, null, profile = profile, bot = bot), runsAs)?.name
+        assertEquals("b", ownerOf("b"))
+        assertEquals("c", ownerOf(null, runsAs = "c"))
+        assertNull(ownerOf(null))
+        assertNull(ownerOf("gone"))
+        // A new one only by its name: whose one without is, the gateway settles as it is sent.
+        assertEquals("b", ownerOf("b", id = null))
+        assertNull(ownerOf(null, runsAs = "c", id = null))
+        assertEquals("a", listed.launchName(gateway.gatewayUrl))
+        assertNull(listed.launchName(SavedGateway("https://office.example.ts.net").gatewayUrl))
+        assertNull(listed.copy(on = false).launchName(gateway.gatewayUrl))
+        assertNull(listed.copy(launch = "gone").launchName(gateway.gatewayUrl))
+        // A bot's permanent chat says so itself, and with one profile in the sidebar there is nothing to tell apart.
+        assertNull(ownerOf("b", bot = BotIdentity("b", "Bee")))
+        assertNull(ownerOf("b", of = listed.copy(on = false)))
+        assertNull(listed.ownerOf(ChatTarget(SavedGateway("https://office.example.ts.net"), null, null, profile = "b"), null))
+    }
+
+    @Test
+    fun aNewChatIsOfferedToTheProfilesListedAndNotToAHiddenOne() {
+        val fresh = ChatTarget(SavedGateway("https://hermes.example.ts.net"), null, null)
+        val listed = ListedProfiles(on = true, gateway = fresh.gateway.gatewayUrl, profiles = listOf(KnownProfile("a"), KnownProfile("b", hidden = true)))
+        // Also while it isn't known whose it is.
+        assertEquals(listOf("a"), listed.offeredTo(fresh).map { it.name })
+        assertEquals(listOf("a"), listed.offeredTo(fresh.copy(profile = "a")).map { it.name })
+        // With the chats of one profile listed, or those of another gateway, it isn't.
+        assertEquals(emptyList(), listed.copy(on = false).offeredTo(fresh))
+        assertEquals(emptyList(), listed.offeredTo(ChatTarget(SavedGateway("https://office.example.ts.net"), null, null)))
+    }
+
+    @Test
+    fun aNewChatThatNamesNoProfileHasNoKnownOwnerWhoeverIsInTheList() {
+        val fresh = ChatTarget(SavedGateway("https://hermes.example.ts.net"), null, null)
+        val listed = ListedProfiles(on = true, gateway = fresh.gateway.gatewayUrl, profiles = profiles)
+        assertTrue(listed.isOwnerUnknown(fresh))
+        assertTrue(listed.copy(profiles = emptyList()).isOwnerUnknown(fresh))
+        assertFalse(listed.isOwnerUnknown(fresh.copy(profile = "b")))
+        assertFalse(listed.isOwnerUnknown(fresh.copy(storedSessionId = "s1")))
+        assertFalse(listed.isOwnerUnknown(fresh.copy(bot = BotIdentity("b", "Bee"))))
+        // With one profile in the sidebar the greeting speaks of the default one, as ever.
+        assertFalse(listed.copy(on = false).isOwnerUnknown(fresh))
     }
 
     @Test

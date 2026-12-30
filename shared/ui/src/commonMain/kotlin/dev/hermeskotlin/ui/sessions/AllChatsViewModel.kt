@@ -106,6 +106,16 @@ data class AllChatsUiState(
 
     /** [chats] of the picked profiles. */
     val narrowed: List<OwnedChat> get() = if (picked.isEmpty()) chats else chats.filter { it.owner.profile.name in picked }
+
+    /**
+     * The profile a new chat started from the list goes to: the one [inUse] if it is listed, else the first one listed. A chat
+     * in a hidden profile, or in one that isn't picked, would never show in the list it was started from. Null when it isn't
+     * known which one is in use and none is picked.
+     */
+    fun startsIn(inUse: String?): KnownProfile? {
+        val listed = if (picked.isEmpty()) shown else shown.filter { it.name in picked }
+        return listed.find { it.name == inUse } ?: listed.firstOrNull().takeUnless { inUse == null && picked.isEmpty() }
+    }
 }
 
 /**
@@ -388,6 +398,16 @@ class AllChatsViewModel(
     /** Opens the chat [id] of [profile], or with no [id] a new one there. It goes by the profile's name, whoever the gateway runs as. */
     internal fun target(gateway: SavedGateway, profile: KnownProfile, id: String?, title: String?, readUpTo: Double? = null): ChatTarget =
         ChatTarget(gateway, id, title, profile = profile.name, readUpTo = readUpTo, launchByName = profile.name == choices.value.launch)
+
+    /**
+     * What New chat opens from the list: a chat in the profile [inUse] (null: the launch profile), or in a listed one when that
+     * isn't listed. It names the profile, as the gateway may run as another. [launch] is the launch profile's name, if the
+     * gateway said. Null when it isn't known which profile is in use.
+     */
+    internal fun newChat(inUse: String?, launch: String?): ChatTarget? {
+        val gateway = choices.value.gateway ?: return null
+        return state.value.run { startsIn(inUse ?: this.launch ?: launch) }?.let { target(gateway, it, null, null) }
+    }
 
     /** Lists all profiles, or just the one in use. The picked ones are kept for when it lists all again. */
     fun setOn(on: Boolean) = choose { it.copy(on = on) }

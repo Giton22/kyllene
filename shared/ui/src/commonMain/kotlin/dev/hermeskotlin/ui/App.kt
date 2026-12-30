@@ -133,6 +133,7 @@ import androidx.lifecycle.compose.currentStateAsState
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
+import dev.hermeskotlin.ui.sessions.ListedProfiles
 import dev.hermeskotlin.ui.sessions.OtherChat
 import dev.hermeskotlin.ui.sessions.OtherChatEvent
 import dev.hermeskotlin.ui.sessions.OtherChatRow
@@ -140,6 +141,7 @@ import dev.hermeskotlin.ui.sessions.OtherChatsViewModel
 import dev.hermeskotlin.ui.sessions.SessionsBadge
 import dev.hermeskotlin.ui.sessions.SessionsViewModel
 import dev.hermeskotlin.ui.sessions.rememberMenuList
+import dev.hermeskotlin.ui.sessions.rememberProfileFaces
 import dev.hermeskotlin.ui.sessions.rememberUndoList
 import dev.hermeskotlin.ui.sessions.openIdIn
 import org.koin.compose.viewmodel.koinViewModel
@@ -796,6 +798,17 @@ private fun Home(
         speakerSource.launchProfile.value = launchProfile
     }
     val others: OtherChatsViewModel = koinViewModel { parametersOf(sessions) }
+    // Only its profiles: the list itself changes with every status poll.
+    val listed by remember(all) { all.state.map(::ListedProfiles).distinctUntilChanged() }.collectAsStateWithLifecycle(ListedProfiles())
+    val launchName = listed.launchName(route.gateway.gatewayUrl)
+    LaunchedEffect(launchName, route.target) {
+        if (launchName == null) return@LaunchedEffect
+        // It opens anew under its name, which would drop a picture still being pasted and words being dictated.
+        chat.composerSettled()
+        app.nameNewChat(launchName)
+    }
+    val chatOwner = remember(listed, route.target, launchProfile) { listed.ownerOf(route.target, launchProfile) }
+    val ownerUnknown = listed.isOwnerUnknown(route.target)
     // What an empty new chat's greeting offers to start it in instead: the list's projects, when they're this chat's
     // gateway and profile, the profiles, and the saved gateways. Not for a chat outside the list's profile (a bot's
     // throwaway chat): a profile picked there could be the one the list is already on.
@@ -803,19 +816,29 @@ private fun Home(
     // Only the projects: the list itself changes every few seconds while it's polled.
     val listedProjects by remember(sessions) { sessions.state.map { it.projects }.distinctUntilChanged() }.collectAsStateWithLifecycle(emptyList())
     val gatewayChoices by app.gatewayChoices.collectAsStateWithLifecycle()
-    val greetingPlaces = remember(listedFor, listedProjects, profileRoster, gatewayChoices, route.target.gateway, route.target.profile, chatsProfile) {
+    val greetingPlaces = remember(listedFor, listedProjects, profileRoster, gatewayChoices, route.target.gateway, route.target.profile, chatsProfile, listed, chatOwner, ownerUnknown, roster.all, pictures) {
         val target = route.target
-        if (target.keptIn != chatsProfile) return@remember null
+        if (target.keptIn != chatsProfile) return@remember if (ownerUnknown) GreetingPlaces(ownerUnknown = true) else null
+        val gateways = gatewayChoices.list
+        val here = (gateways.sameMachine(target.gateway.url) + target.gateway).mapTo(HashSet()) { it.url }
+        val owners = listed.offeredTo(target)
         GreetingPlaces(
             projects = listedProjects.takeIf { listedFor == target.gateway.gatewayUrl to target.keptIn }.orEmpty(),
-            profiles = profileRoster?.profiles.orEmpty(),
+            // Not while the sidebar lists all of them: [owners] says which one by name, where this may guess the launch profile.
+            profiles = if (listed.on) emptyList() else profileRoster?.profiles.orEmpty(),
             profile = target.profile ?: profileRoster?.launch,
-            gateways = gatewayChoices.list.gateways,
+            // The listed profiles are this gateway's, so it needs no row of its own.
+            gateways = if (owners.isEmpty()) gateways.gateways else gateways.gateways.filterNot { it.url in here },
             gateway = target.gateway.url,
             onProject = app::pickProject,
             // The launch profile is stored as "none picked", as the sidebar's profile picker does.
             onProfile = { picked -> app.switchProfile(picked.name.takeIf { it != profileRoster?.launch }, fresh = true) },
             onGateway = { picked -> app.switchGateway(picked, fresh = true) },
+            owner = chatOwner,
+            owners = owners,
+            ownerUnknown = ownerUnknown,
+            face = { profile, size -> rememberProfileFaces(listOf(profile), roster.all, pictures).Face(profile, size) },
+            onOwner = { picked -> chat.give { from -> app.openOf(all.target(from.gateway, picked, null, null), inPlaceOf = from) } },
         )
     }
     val alerts = settings.otherChatsAlerts
@@ -1125,6 +1148,7 @@ private fun Home(
                             return next != null
                         },
                         greetingPlaces = greetingPlaces,
+                        profileLabel = chatOwner?.label,
                     )
                 }
             }

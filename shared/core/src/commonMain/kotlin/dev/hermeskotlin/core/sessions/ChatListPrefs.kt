@@ -3,6 +3,7 @@ package dev.hermeskotlin.core.sessions
 import dev.hermeskotlin.core.gateway.GatewayUrl
 import dev.hermeskotlin.core.network.HermesJson
 import dev.hermeskotlin.core.storage.KeyValueStore
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.Serializable
@@ -55,6 +56,9 @@ data class AllProfilesGateway(
 ) {
     /** With one profile there is nothing to put together, nor a menu to switch it off in. */
     val showing: Boolean get() = on && profiles.size > 1
+
+    /** What a new chat of the launch profile goes by in that list, as the others there do; null when it isn't on, or not known. */
+    val launchName: String? get() = launch.takeIf { showing && profiles.any { profile -> profile.name == it } }
 }
 
 /** A profile as last read. [hidden]: the user keeps it out of sight, on the Bots tab and in Desktop too. */
@@ -65,15 +69,18 @@ data class KnownProfile(val name: String, val label: String = name, val hidden: 
 class ChatListPrefsStore(private val store: KeyValueStore) {
 
     private val mutex = Mutex()
-    private var cached: ChatListPrefs? = null
+    private val cached = MutableStateFlow<ChatListPrefs?>(null)
 
-    suspend fun read(): ChatListPrefs = mutex.withLock { cached ?: load().also { cached = it } }
+    /** The prefs as they are now; null until they were first read or changed. */
+    val known: ChatListPrefs? get() = cached.value
+
+    suspend fun read(): ChatListPrefs = mutex.withLock { cached.value ?: load().also { cached.value = it } }
 
     /** Changes the saved prefs with [change]; the change sees the ones saved before. */
     suspend fun edit(change: (ChatListPrefs) -> ChatListPrefs) = mutex.withLock {
-        val before = cached ?: load()
+        val before = cached.value ?: load()
         val next = change(before)
-        cached = next
+        cached.value = next
         if (next != before) store.put(KEY, HermesJson.encodeToString(ChatListPrefs.serializer(), next))
     }
 

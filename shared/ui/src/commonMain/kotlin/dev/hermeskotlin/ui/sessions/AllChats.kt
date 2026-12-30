@@ -7,9 +7,45 @@ import dev.hermeskotlin.core.projects.Project
 import dev.hermeskotlin.core.sessions.KnownProfile
 import dev.hermeskotlin.core.sessions.SessionListFilter
 import dev.hermeskotlin.core.sessions.SessionSummary
+import dev.hermeskotlin.ui.chat.ChatTarget
 import dev.hermeskotlin.ui.components.localMoment
 import dev.hermeskotlin.ui.resources.*
 import org.jetbrains.compose.resources.StringResource
+
+/** The profiles the list of all profiles is made of, for the app around it: the list itself changes with every status poll. */
+internal data class ListedProfiles(
+    /** That list is what the sidebar shows. */
+    val on: Boolean = false,
+    /** The gateway it is of. */
+    val gateway: GatewayUrl? = null,
+    /** The hidden ones too. */
+    val profiles: List<KnownProfile> = emptyList(),
+    val launch: String? = null,
+) {
+    constructor(state: AllChatsUiState) : this(state.on, state.gateway, state.profiles, state.launch)
+
+    /**
+     * The profile [chat] belongs to, while the list is on. A stored chat that names none belongs to the launch profile:
+     * [runsAs], if the gateway said. A new chat that names none has no profile yet: the gateway decides when the first message
+     * is sent, and may run as another by then. A bot's permanent chat goes by its bot instead.
+     */
+    fun ownerOf(chat: ChatTarget, runsAs: String?): KnownProfile? {
+        if (!lists(chat)) return null
+        val name = chat.profile ?: runsAs.takeIf { chat.storedSessionId != null } ?: return null
+        return profiles.find { it.name == name }
+    }
+
+    /** Whether [chat] is a new one whose profile isn't known yet, while the list is on. The profiles listed don't tell. */
+    fun isOwnerUnknown(chat: ChatTarget): Boolean = lists(chat) && chat.storedSessionId == null && chat.profile == null
+
+    /** The profiles [chat], a new one, can be given to while the list is on. Not the hidden ones: it would never show there. */
+    fun offeredTo(chat: ChatTarget): List<KnownProfile> = if (lists(chat)) profiles.filterNot { it.hidden } else emptyList()
+
+    /** The name a new chat in the launch profile of [at] carries while the list is on; null when it isn't known. */
+    fun launchName(at: GatewayUrl): String? = launch?.takeIf { on && gateway == at && profiles.any { profile -> profile.name == it } }
+
+    private fun lists(chat: ChatTarget): Boolean = on && gateway == chat.gateway.gatewayUrl && chat.bot == null
+}
 
 /** What the list of all profiles is grouped by, as Hermes Desktop's sidebar can be. */
 enum class ChatGrouping(val label: StringResource) {

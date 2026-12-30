@@ -12,6 +12,7 @@ import com.composables.icons.lucide.CloudOff
 import com.composables.icons.lucide.Plus
 import dev.hermeskotlin.ui.components.EmptyState
 import dev.hermeskotlin.ui.sessions.InsightsUiState
+import dev.hermeskotlin.ui.sessions.rememberProfileFaces
 import dev.hermeskotlin.ui.sessions.SubpageHeader
 import com.composables.icons.lucide.Lucide
 import com.composables.icons.lucide.RefreshCw
@@ -207,6 +208,7 @@ enum class PreviewScene(val label: String) {
     ReadAloudPaused("A reply being read aloud, paused"),
     ReadAloudFailed("A reply the gateway couldn't voice"),
     NewChat("A new chat"),
+    NewChatAllProfiles("A new chat with the sidebar listing all profiles"),
     Sidebar("The sessions sidebar"),
     SidebarHub("The sessions sidebar on the Hub tab"),
     SidebarMultiSelect("The sessions sidebar in multi-select mode"),
@@ -360,6 +362,14 @@ fun HeraldPreview(
                 PreviewScene.ReadAloudPaused -> SampleChat(ChatSamples.reply, readAloud = ReadAloudState(key = "a1", paused = true))
                 PreviewScene.ReadAloudFailed -> SampleChat(ChatSamples.reply, readAloud = ReadAloudState(error = "Speech synthesis failed"))
                 PreviewScene.NewChat -> SampleChat(ChatSamples.empty, placeholder = "What are we building?", places = samplePlaces, cwd = "/srv/site")
+                PreviewScene.NewChatAllProfiles -> {
+                    val profiles = remember { ChatSamples.allProfiles().profiles }
+                    val faces = rememberProfileFaces(profiles, emptyList(), emptyMap())
+                    val places = remember(profiles, faces) {
+                        GreetingPlaces(owner = profiles[1], owners = profiles, face = { profile, size -> faces.Face(profile, size) })
+                    }
+                    SampleChat(ChatSamples.empty, placeholder = "What are we building?", places = places)
+                }
                 PreviewScene.Sidebar -> OpenSidebar {
                     SessionsSidebarSample(
                         ChatSamples.sessions(),
@@ -1001,6 +1011,7 @@ private fun SampleChat(
         onViewImage = { if (previewImageViewer) viewer.value = it },
         onNotice = {},
         place = "homelab",
+        profileLabel = places?.owner?.label,
         places = places,
         cwd = cwd,
         loadSubagentTranscript = loadSubagentTranscript,
@@ -1058,6 +1069,10 @@ private fun VoicePreview() = HeraldPreview(PreviewScene.Voice)
 @Preview(widthDp = 412, heightDp = 892)
 @Composable
 private fun NewChatPreview() = HeraldPreview(PreviewScene.NewChat)
+
+@Preview(widthDp = 360, heightDp = 800)
+@Composable
+private fun NewChatAllProfilesPreview() = HeraldPreview(PreviewScene.NewChatAllProfiles)
 
 @Preview(widthDp = 360, heightDp = 800)
 @Composable

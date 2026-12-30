@@ -16,8 +16,8 @@ class ChatStatusTest {
     private fun plan(vararg statuses: TodoStatus) =
         TodoList(statuses.mapIndexed { i, s -> TodoItem("$i", "Step $i", s) }, revision = 1)
 
-    private fun status(state: ChatState, connected: Boolean = true, place: String? = "homelab") =
-        chatStatusPick(state, connected, connectionLabel = "Reconnecting…", place = place)
+    private fun status(state: ChatState, connected: Boolean = true, place: String? = "homelab", profile: String? = null) =
+        chatStatusPick(state, connected, connectionLabel = "Reconnecting…", place = place, profile = profile)
 
     private val working = ChatStatusPick(Words.Of(Res.string.chat_status_working), StatusTone.Busy)
 
@@ -72,10 +72,22 @@ class ChatStatusTest {
     }
 
     @Test
+    fun whereTheSidebarListsSeveralProfilesItSaysWhoseChatItIs() {
+        assertEquals(ChatStatusPick(Words.Said("Research · homelab"), StatusTone.Ok), status(ChatState(), profile = "Research"))
+        assertEquals(working, status(ChatState(running = true), profile = "Research"))
+    }
+
+    @Test
     fun theGreetingNamesThePlaceAndProfile() {
         assertEquals(Words.Of(Res.string.chat_greeting_place_profile, listOf("homelab", "work")), greetingPlace("homelab", "work"))
         assertEquals(Words.Of(Res.string.chat_greeting_place_default, listOf("homelab")), greetingPlace("homelab", null))
         assertEquals(Words.Of(Res.string.chat_greeting_profile, listOf("work")), greetingPlace(null, "work"))
         assertEquals(Words.Of(Res.string.chat_greeting_default), greetingPlace(null, null))
+    }
+
+    @Test
+    fun theGreetingOfAChatWithNoProfileYetNamesNone() {
+        assertEquals(Words.Said("Hermes · homelab"), greetingPlace("homelab", null, ownerUnknown = true))
+        assertEquals(Words.Said("Hermes"), greetingPlace(null, null, ownerUnknown = true))
     }
 }
