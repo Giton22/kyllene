@@ -1,5 +1,6 @@
 package dev.hermeskotlin.ui.signin
 
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import dev.hermeskotlin.core.auth.AuthApi
 import dev.hermeskotlin.core.auth.BrowserSignIn
 import dev.hermeskotlin.core.auth.LoopbackListener
@@ -7,9 +8,19 @@ import dev.hermeskotlin.core.auth.LoopbackReceiver
 import dev.hermeskotlin.core.auth.NativeTokens
 import dev.hermeskotlin.core.auth.PersistentCookiesStorage
 import dev.hermeskotlin.core.auth.SignInKeepAlive
+import dev.hermeskotlin.core.cache.InMemoryOfflineDao
+import dev.hermeskotlin.core.cache.OfflineCache
+import dev.hermeskotlin.core.cache.OfflineDao
+import dev.hermeskotlin.core.cache.PlainSealer
 import dev.hermeskotlin.core.gateway.GatewayProbe
 import dev.hermeskotlin.core.gateway.SavedGateway
 import dev.hermeskotlin.core.network.createHttpClient
+import dev.hermeskotlin.core.sessions.AllProfilesGateway
+import dev.hermeskotlin.core.sessions.AllProfilesPrefs
+import dev.hermeskotlin.core.sessions.ChatListPrefsStore
+import dev.hermeskotlin.core.sessions.KnownProfile
+import dev.hermeskotlin.core.sessions.SessionListFilter
+import dev.hermeskotlin.core.sessions.SessionSummary
 import dev.hermeskotlin.core.storage.InMemoryKeyValueStore
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.MockEngineConfig
@@ -19,6 +30,7 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.Url
 import io.ktor.http.headersOf
+import kotlin.coroutines.EmptyCoroutineContext
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -32,6 +44,7 @@ import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -50,6 +63,24 @@ class SignInViewModelTest {
     private val store = InMemoryKeyValueStore()
     private val cookies = PersistentCookiesStorage(store)
     private val tokens = NativeTokens(store)
+    private val listPrefs = ChatListPrefsStore(store)
+
+    /** Holds the deletion of saved lists until the test completes it. */
+    private var deleting = CompletableDeferred(Unit)
+    private val dao = InMemoryOfflineDao()
+    private val cache = OfflineCache(
+        object : OfflineDao by dao {
+            override suspend fun clearLists(gateway: String, filters: Set<String>) {
+                deleting.await()
+                dao.clearLists(gateway, filters)
+            }
+        },
+        PlainSealer,
+        EmptyCoroutineContext,
+    ) { 0L }
+
+    /** The paths the gateways were asked for. */
+    private val asked = mutableListOf<String>()
 
     /** The browser's answer for the sign-in in progress; completed by the test. */
     private var callback = CompletableDeferred<Map<String, String>>()
@@ -84,6 +115,7 @@ class SignInViewModelTest {
         val config = MockEngineConfig()
         config.dispatcher = dispatcher
         config.addHandler { request ->
+            asked += request.url.encodedPath
             when {
                 request.url.host == offline.gatewayUrl.host -> respondError(HttpStatusCode.BadGateway)
                 request.url.encodedPath == "/auth/native/token" -> respond(
@@ -99,7 +131,7 @@ class SignInViewModelTest {
         }
         val client = createHttpClient(MockEngine(config), cookies, bearer = tokens)
         val auth = AuthApi(client, cookies, tokens)
-        return SignInViewModel(auth, GatewayProbe(client), BrowserSignIn(auth, loopback, keepAlive))
+        return SignInViewModel(auth, GatewayProbe(client), BrowserSignIn(auth, loopback, keepAlive), listPrefs, cache)
     }
 
     private fun answer() = callback.complete(mapOf("code" to "C", "state" to opened!!.parameters["state"]!!))
@@ -197,5 +229,39 @@ class SignInViewModelTest {
         restricted.value = true
         vm.load(password)
         assertTrue(vm.state.value.batteryRestricted)
+    }
+
+    /** Somebody else may sign in after a sign-in that ran out, and the app may be closed before it opens on the new one. */
+    @Test
+    fun aSignInIsNotSentBeforeWhatTheListOfAllProfilesSavedIsGone() = runTest {
+        val saved = AllProfilesGateway(on = true, profiles = listOf(KnownProfile("default"), KnownProfile("secret")), launch = "default")
+        val lists = listOf(SessionListFilter.Chats, SessionListFilter.ScheduledRuns)
+        listPrefs.edit { prefs -> prefs.copy(allProfiles = AllProfilesPrefs(byGateway = listOf(password, sso).associate { it.gatewayUrl.value to saved })) }
+        for (gateway in listOf(password, sso)) for (list in lists) cache.saveList(gateway.gatewayUrl, "secret", list, listOf(SessionSummary("theirs")))
+        val vm = viewModel()
+
+        suspend fun signIn(gateway: SavedGateway, path: String, start: () -> Unit) {
+            deleting = CompletableDeferred()
+            vm.load(gateway)
+            start()
+            assertTrue(vm.state.value.signingIn)
+            assertNull(opened)
+            assertFalse(path in asked)
+            deleting.complete(Unit)
+            for (list in lists) assertNull(cache.savedList(gateway.gatewayUrl, "secret", list))
+            assertEquals(AllProfilesGateway(on = true), listPrefs.read().allProfiles.byGateway[gateway.gatewayUrl.value])
+        }
+
+        vm.username.setTextAndPlaceCursorAtEnd("me")
+        vm.password.setTextAndPlaceCursorAtEnd("pw")
+        signIn(password, "/auth/password-login") { vm.signIn(password) }
+        assertEquals(password.url, vm.state.value.signedInUrl)
+        // Another gateway's stays.
+        for (list in lists) assertNotNull(cache.savedList(sso.gatewayUrl, "secret", list))
+        assertEquals(saved, listPrefs.read().allProfiles.byGateway[sso.gatewayUrl.value])
+
+        signIn(sso, "/auth/native/token") { vm.signInWithBrowser(sso) { opened = Url(it) } }
+        answer()
+        assertEquals(sso.url, vm.state.value.signedInUrl)
     }
 }

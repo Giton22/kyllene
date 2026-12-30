@@ -68,6 +68,7 @@ import io.ktor.http.headersOf
 import io.ktor.http.HttpHeaders
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.first
@@ -1195,30 +1196,6 @@ class AppViewModelTest {
 
         gate.complete(Unit)
         vm.awaitChat(home)
-    }
-
-    @Test
-    fun whoeverSignsInAfterASignInRanOutGetsNothingOfTheListOfAllProfiles() = runTest {
-        gateways.save(home)
-        signedIn(home)
-        val other = SavedGateway("https://other.example.ts.net")
-        val here = AllProfilesGateway(on = true, profiles = listOf(KnownProfile("default"), KnownProfile("secret")), launch = "default")
-        listPrefs.edit { it.copy(allProfiles = AllProfilesPrefs(byGateway = mapOf(home.gatewayUrl.value to here, other.gatewayUrl.value to here))) }
-        val filters = listOf(SessionListFilter.Chats, SessionListFilter.ScheduledRuns)
-        for (gateway in listOf(home, other)) for (filter in filters) cache.saveList(gateway.gatewayUrl, "secret", filter, listOf(SessionSummary("theirs")))
-        val vm = viewModel()
-        vm.awaitChat(home)
-
-        vm.onSessionExpired()
-        vm.awaitSignIn(home)
-        vm.onSignedIn(home)
-        vm.awaitChat(home)
-
-        assertEquals(mapOf(home.gatewayUrl.value to AllProfilesGateway(on = true), other.gatewayUrl.value to here), listPrefs.read().allProfiles.byGateway)
-        for (filter in filters) {
-            assertNull(cache.savedList(home.gatewayUrl, "secret", filter))
-            assertNotNull(cache.savedList(other.gatewayUrl, "secret", filter))
-        }
     }
 
     @Test

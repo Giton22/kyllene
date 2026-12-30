@@ -58,7 +58,6 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import dev.hermeskotlin.ui.resources.*
-import dev.hermeskotlin.ui.sessions.PART_FILTERS
 import org.jetbrains.compose.resources.getString
 
 /** Why the sign-in page opened on its own; the page words it. */
@@ -425,9 +424,6 @@ class AppViewModel(
             sessionsChanged.update { it + 1 }
             // Added again while it was open, it may be somebody else who signed in: nothing goes on from before.
             connection.stop()
-            // A sign-in that ran out, unlike one signed out of, leaves the list of all profiles as it was read under it.
-            listPrefs?.forgetProfiles(saved.gatewayUrl)
-            cache?.forgetLists(saved.gatewayUrl, PART_FILTERS)
             connection.start(saved.gatewayUrl)
             _route.value = home(saved)
             // Only here, after a sign-in: a reconnect or a switch to a gateway still signed in to never asks.
