@@ -191,6 +191,13 @@ class AttentionTracker(
         }
 
     /**
+     * The chats with a subagent still going, by stored session id. Kept apart from [running]: the chat's own
+     * turn may be over, its reply there to read and its composer free.
+     */
+    val delegating: StateFlow<Set<String>> = active.live.map { it.delegating }
+        .stateIn(scope, SharingStarted.WhileSubscribed(), emptySet())
+
+    /**
      * A chat this phone attached to without opening it ([SessionWatcher]): its requests and turns now count
      * for [storedId]. [running] and [openRequests] come from the attach reply, which also returns the
      * requests asked before this socket was attached.

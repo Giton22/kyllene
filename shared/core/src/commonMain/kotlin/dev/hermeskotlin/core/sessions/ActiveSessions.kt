@@ -98,6 +98,8 @@ data class LiveSessions(
     val askedAtMillis: Long = 0,
     val profileAskedAt: Map<String?, Long> = emptyMap(),
     private val client: JsonRpcClient? = null,
+    /** Stored ids of chats with a subagent still going, whether or not their own turn is. Not asked in the background. */
+    val delegating: Set<String> = emptySet(),
 ) {
     val statuses: Map<String, LiveStatus> get() = rows.mapValues { it.value.status }
 
@@ -170,7 +172,11 @@ class ActiveSessions(
         .flatMapLatest { connected -> connected?.let { (client, gateway) -> poll(client, gateway) } ?: flowOf(LiveSessions()) }
         .stateIn(scope, SharingStarted.WhileSubscribed(STOP_AFTER_MS), LiveSessions())
 
-    private data class ProfileSnapshot(val rows: Map<String, LiveSession>, val askedAtMillis: Long)
+    private data class ProfileSnapshot(
+        val rows: Map<String, LiveSession>,
+        val askedAtMillis: Long,
+        val delegating: Set<String> = emptySet(),
+    )
 
     private enum class PollWake { Nudged, Wake, IdleChanged }
 
@@ -201,6 +207,7 @@ class ActiveSessions(
             }
         }
         val lastByProfile = mutableMapOf<String?, ProfileSnapshot>()
+        var delegating = emptySet<String>()
         var fetch = true
         while (true) {
             if (fetch) {
@@ -208,7 +215,8 @@ class ActiveSessions(
                 wakes.tryReceive()
                 idleChanged.tryReceive()
                 val askedAt = clock()
-                val snapshot = fetchAll(client, gateway, askedAt, lastByProfile)
+                val snapshot = fetchAll(client, gateway, askedAt, lastByProfile, delegating)
+                if (snapshot != null) delegating = snapshot.delegating
                 if (snapshot != null) send(snapshot)
             }
             fetch = true
@@ -244,11 +252,12 @@ class ActiveSessions(
         gateway: GatewayUrl,
         askedAt: Long,
         lastByProfile: MutableMap<String?, ProfileSnapshot>,
+        lastDelegating: Set<String>,
     ): LiveSessions? {
         if (!client.sessionAuthority) {
             return try {
                 val rows = parse(client.request("session.active_list"), profile = null, askedAtMillis = askedAt)
-                LiveSessions(rows, askedAt, client = client)
+                LiveSessions(rows, askedAt, client = client, delegating = lastDelegating.takeIf { inBackground } ?: delegatingChats(client) ?: lastDelegating)
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
@@ -278,7 +287,9 @@ class ActiveSessions(
                             profile = scope,
                             askedAtMillis = scopeAskedAt,
                         )
-                        Triple(scope, ProfileSnapshot(parsed, scopeAskedAt), true)
+                        val last = lastByProfile[scope]?.delegating.orEmpty()
+                        val delegating = if (inBackground) last else delegatingRows(client, parsed, scope, last)
+                        Triple(scope, ProfileSnapshot(parsed, scopeAskedAt, delegating), true)
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: RpcException) {
@@ -299,6 +310,7 @@ class ActiveSessions(
         }
         val merged = LinkedHashMap<String, LiveSession>()
         val askedByProfile = LinkedHashMap<String?, Long>()
+        val delegating = mutableSetOf<String>()
         var anySucceeded = false
         for ((scope, fresh, succeeded) in results) {
             if (succeeded && fresh != null) {
@@ -311,10 +323,64 @@ class ActiveSessions(
             val effective = fresh ?: lastByProfile[scope] ?: continue
             if (effective.askedAtMillis > 0L) askedByProfile[scope] = effective.askedAtMillis
             // Launch profile is queried first, so its sessions keep profile = null even if also queried by name.
+            delegating += effective.delegating
             effective.rows.forEach { (key, session) -> if (key !in merged) merged[key] = session }
         }
-        return if (anySucceeded) LiveSessions(merged, askedAt, askedByProfile, client) else null
+        return if (anySucceeded) LiveSessions(merged, askedAt, askedByProfile, client, delegating) else null
     }
+
+    /**
+     * The chats with a subagent going, from a legacy gateway's one roster of them all (`delegation.status`;
+     * `subagent.list` answers only for chats this socket is attached to). A nested subagent names its parent
+     * subagent's session, so it counts for the chat at the top of its tree. Null when the ask fails.
+     */
+    private suspend fun delegatingChats(client: JsonRpcClient): Set<String>? {
+        val active = askList(client, "delegation.status", JsonObject(emptyMap()), "active") ?: return null
+        val byId = active.mapNotNull { row -> row.string("subagent_id")?.let { it to row } }.toMap()
+        return active.mapNotNullTo(mutableSetOf()) { row ->
+            var top = row
+            val seen = mutableSetOf<String>()
+            while (true) {
+                val parent = top.string("parent_id")?.takeIf(seen::add)?.let(byId::get) ?: break
+                top = parent
+            }
+            top.string("owner_agent_session_id")?.takeIf(String::isNotBlank)
+        }
+    }
+
+    /**
+     * The same on a session authority, where each live session in [rows] is asked for its own subagents: its
+     * `subagent.list` follows the conversation through compression, so it matches the ids the authority lists.
+     * One that doesn't answer keeps what [last] said of it.
+     */
+    private suspend fun delegatingRows(
+        client: JsonRpcClient,
+        rows: Map<String, LiveSession>,
+        profile: String?,
+        last: Set<String>,
+    ): Set<String> = coroutineScope {
+        rows.map { (storedId, session) ->
+            async {
+                val params = buildJsonObject {
+                    put("session_id", session.runtimeId)
+                    profile?.let { put("profile", it) }
+                }
+                val subagents = askList(client, "subagent.list", params, "subagents")
+                storedId.takeIf { subagents?.isNotEmpty() ?: (storedId in last) }
+            }
+        }.awaitAll().filterNotNullTo(mutableSetOf())
+    }
+
+    /** The objects under [key] in [method]'s answer; null when the ask fails. */
+    private suspend fun askList(client: JsonRpcClient, method: String, params: JsonObject, key: String): List<JsonObject>? =
+        try {
+            val result = client.request(method, params, timeoutMs = SUBAGENTS_TIMEOUT_MS) as? JsonObject
+            (result?.get(key) as? JsonArray)?.filterIsInstance<JsonObject>().orEmpty()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
 
     private fun parse(result: JsonElement, profile: String?, askedAtMillis: Long): Map<String, LiveSession> =
         ((result as? JsonObject)?.get("sessions") as? JsonArray).orEmpty().mapNotNull { row ->
@@ -333,13 +399,16 @@ class ActiveSessions(
 
     private companion object {
         /** Events after which a status may have changed. */
-        val CHANGES = setOf("sessions.changed", "message.start", "message.complete")
+        val CHANGES = setOf("sessions.changed", "message.start", "message.complete", "subagent.start", "subagent.complete")
 
         /** Authority refusals that mean a named profile is not served here rather than transiently busy. */
         val PERMANENT_PROFILE_REFUSALS = setOf("profile_mismatch", "not_found", "permission_denied")
 
         /** Short per-profile timeout so one wedged profile can't stall status polling for 30 s. */
         const val ACTIVE_LIST_TIMEOUT_MS = 10_000L
+
+        /** The subagent asks come after the statuses, so they can't hold those back for long. */
+        const val SUBAGENTS_TIMEOUT_MS = 5_000L
 
         /** Brief gaps (a screen rotating) keep the poll going. */
         const val STOP_AFTER_MS = 5_000L

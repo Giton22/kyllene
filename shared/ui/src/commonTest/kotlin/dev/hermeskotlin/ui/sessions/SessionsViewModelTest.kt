@@ -420,6 +420,20 @@ class SessionsViewModelTest {
         collector.cancel()
     }
 
+    @Test
+    fun aChatWhoseSubagentsAreStillGoingStaysUnderRunning() = runTest(dispatcher) {
+        val roster = """{"active":[{"subagent_id":"s1","owner_agent_session_id":"b"}]}"""
+        val vm = viewModel(socket = LiveGateway(mapOf("b" to "idle"), projects = mapOf("delegation.status" to roster)))
+        vm.bind(gateway)
+        vm.awaitLoaded()
+        vm.setVisible(true)
+        val collector = backgroundScope.launch { vm.statuses.collect {} }
+        val statuses = vm.statuses.first { it.isNotEmpty() }
+        assertEquals(mapOf("b" to RowStatus(delegating = true)), statuses)
+        assertTrue(AttentionFilter.Running.keeps(statuses["b"]))
+        collector.cancel()
+    }
+
     /**
      * Chat "a" was read to its end at 1300, then a prompt runs in it. Each of [rows] is the list's row for it as
      * the turn goes on: the user's prompt, the first tool call, its result. Running and nothing else all through

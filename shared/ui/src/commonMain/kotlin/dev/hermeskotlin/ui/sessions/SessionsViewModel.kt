@@ -166,8 +166,17 @@ enum class AttentionFilter(val label: StringResource) {
 /**
  * What a row says about its chat besides the title, in words. [running]: a turn is going right now. [unread]:
  * activity since the chat was last read, which a running turn's own prompt, tool calls and heartbeats are too.
+ * [delegating]: a subagent of the chat is still going, with or without a turn of its own.
  */
-data class RowStatus(val waiting: Waiting? = null, val unread: Boolean = false, val running: Boolean = false) {
+data class RowStatus(
+    val waiting: Waiting? = null,
+    val unread: Boolean = false,
+    val running: Boolean = false,
+    val delegating: Boolean = false,
+) {
+    /** Work is still under way, so the chat belongs under Running. */
+    val working: Boolean get() = running || delegating
+
     /** A reply not yet read: a running turn isn't one until it ends, as in Hermes Desktop. */
     val newReply: Boolean get() = unread && !running
     val needsAttention: Boolean get() = waiting != null || newReply
@@ -258,6 +267,7 @@ class SessionsViewModel(
 
     private val waiting = attention.waiting
     private val running = attention.running
+    private val delegating = attention.delegating
     private val requestsByChat = attention.requestsByChat
 
     fun setAttentionFilter(filter: AttentionFilter) {
@@ -354,10 +364,13 @@ class SessionsViewModel(
     val statuses: StateFlow<Map<String, RowStatus>> = visible.flatMapLatest { shown ->
         if (!shown) return@flatMapLatest emptyFlow()
         val chats = checkedChats(_state.map { it.sessions + it.searchResults.orEmpty() + it.projectSessions.orEmpty() })
-        combine(chats, waiting, running) { checked, waiting, running ->
+        combine(chats, waiting, running, delegating) { checked, waiting, running, delegating ->
             checked.rows.mapNotNull { session ->
-                RowStatus(waiting[session.id], session.id in checked.unread, running[session.id] == true)
-                    .takeIf { it.needsAttention || it.running }?.let { session.id to it }
+                RowStatus(
+                    waiting[session.id], session.id in checked.unread,
+                    running[session.id] == true, session.id in delegating,
+                )
+                    .takeIf { it.needsAttention || it.working }?.let { session.id to it }
             }.toMap()
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_AFTER_MS), emptyMap())

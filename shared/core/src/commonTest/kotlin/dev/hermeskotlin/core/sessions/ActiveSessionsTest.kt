@@ -304,6 +304,71 @@ class ActiveSessionsTest {
     }
 
     @Test
+    fun aChatWithASubagentGoingIsDelegatingUntilTheLastOneFinishes() = runTest {
+        // A child of chat "a", and that child's own child, which names the child's session.
+        var roster = """{"active":[
+            {"subagent_id":"s1","parent_id":null,"owner_agent_session_id":"a"},
+            {"subagent_id":"s2","parent_id":"s1","owner_agent_session_id":"child-session"}]}"""
+        val fake = FakeGateway(backgroundScope, reconnects = false).apply {
+            ready = { FakeGateway.QUIET_READY }
+            answer = { call ->
+                when (call.method) {
+                    "session.active_list" -> """{"sessions":[${row("a", "idle")}]}"""
+                    "delegation.status" ->
+                        if (roster.startsWith(""""error"""")) """{"jsonrpc":"2.0","id":${call.id},$roster}""" else roster
+                    else -> "{}"
+                }
+            }
+        }
+        val active = ActiveSessions(fake.start(), backgroundScope, pollMs = 10_000, clock = { testScheduler.currentTime + 1 })
+        backgroundScope.launch { active.live.collect {} }
+        assertEquals(setOf("a"), active.live.first { it.askedAtMillis > 0 }.delegating)
+
+        // A failed ask keeps the last answer.
+        roster = """"error":{"code":5000,"message":"busy"}"""
+        advanceTimeBy(10_001)
+        runCurrent()
+        assertEquals(setOf("a"), active.live.value.delegating)
+
+        // Out of sight nobody reads the list, so it isn't asked and the last answer stands.
+        roster = """{"active":[]}"""
+        active.inBackground = true
+        advanceTimeBy(30_001)
+        runCurrent()
+        assertEquals(setOf("a"), active.live.value.delegating)
+
+        active.inBackground = false
+        active.live.first { it.delegating.isEmpty() }
+    }
+
+    @Test
+    fun sessionAuthorityAsksEachLiveSessionForItsSubagents() = runTest {
+        var busy = """{"subagents":[{"subagent_id":"s1"}]}"""
+        val asked = mutableListOf<String?>()
+        val fake = FakeGateway(backgroundScope, reconnects = false).apply {
+            ready = { """{"jsonrpc":"2.0","method":"event","params":{"type":"gateway.ready","payload":{"session_authority":true}}}""" }
+            answer = { call ->
+                when (call.method) {
+                    "session.active_list" -> """{"sessions":[${row("a", "idle")},${row("b", "idle")}]}"""
+                    "subagent.list" -> {
+                        asked += call.param("session_id")
+                        if (call.param("session_id") == "rt-a") busy else """{"subagents":[]}"""
+                    }
+                    else -> "{}"
+                }
+            }
+        }
+        val active = ActiveSessions(fake.start(), backgroundScope, pollMs = 10_000, clock = { testScheduler.currentTime + 1 })
+        backgroundScope.launch { active.live.collect {} }
+        assertEquals(setOf("a"), active.live.first { it.askedAtMillis > 0 }.delegating)
+        assertEquals(setOf<String?>("rt-a", "rt-b"), asked.toSet())
+
+        busy = """{"subagents":[]}"""
+        advanceTimeBy(10_001)
+        active.live.first { it.delegating.isEmpty() }
+    }
+
+    @Test
     fun legacyGatewayIgnoresProfileStoreAndWatchedProfiles() = runTest {
         val requestedProfiles = mutableListOf<String?>()
         val fake = FakeGateway(backgroundScope, reconnects = false).apply {
