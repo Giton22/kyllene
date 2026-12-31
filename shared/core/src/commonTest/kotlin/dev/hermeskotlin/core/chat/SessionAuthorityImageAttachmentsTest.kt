@@ -77,4 +77,41 @@ class SessionAuthorityImageAttachmentsTest {
         val submit = gw.socket.sent.value.first { it.isCall("prompt.submit") }
         assertNull(submit["params"]?.jsonObject?.get("attachments"))
     }
+
+    @Test
+    fun imagesAloneGoOutWithEmptyText() = runTest(timeout = 2.seconds) {
+        for (authority in listOf(true, false)) {
+            var uploadCount = 0
+            val gw = FakeGateway(backgroundScope, reconnects = false).apply {
+                ready = {
+                    if (authority) """{"jsonrpc":"2.0","method":"event","params":{"type":"gateway.ready","payload":{"session_authority":true}}}"""
+                    else FakeGateway.QUIET_READY
+                }
+                answer = { call ->
+                    when (call.method) {
+                        "session.create" -> """{"session_id":"rt-img","stored_session_id":"stored-img"}"""
+                        "image.attach_bytes" -> """{"attached":true,"path":"/staged/img_${++uploadCount}.png","mime":"image/png"}"""
+                        "prompt.submit" -> """{"status":"streaming"}"""
+                        else -> "{}"
+                    }
+                }
+                http = { json("""{"session_id":"stored-img","messages":[]}""") }
+                start(awaitConnected = true)
+            }
+            val chat = ChatSession(url, null, "Images", gw.connection, SessionsApi(gw.client), backgroundScope)
+            chat.start()
+
+            val images = listOf("one.png", "two.png").map { OutgoingAttachment(it, it, "image/png", byteArrayOf(1)) }
+            assertEquals(SendOutcome.Sent, chat.submit("", images))
+
+            val submit = gw.socket.sent.value.first { it.isCall("prompt.submit") }["params"]!!.jsonObject
+            assertEquals("", submit["text"]?.jsonPrimitive?.contentOrNull)
+            assertNull(submit["api_text"])
+            assertEquals(2, uploadCount)
+            assertEquals(if (authority) 2 else null, submit["attachments"]?.jsonArray?.size)
+            val prompt = chat.state.value.messages.filterIsInstance<ChatMessage.User>().single()
+            assertEquals("", prompt.text)
+            assertEquals(listOf("one.png", "two.png"), prompt.attachments.map { it.name })
+        }
+    }
 }
