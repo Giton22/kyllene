@@ -19,17 +19,20 @@ import dev.hermeskotlin.core.gateway.SavedGateway
 import dev.hermeskotlin.core.network.ApiResult
 import dev.hermeskotlin.core.network.errorMessage
 import dev.hermeskotlin.core.sessions.SessionSummary
+import dev.hermeskotlin.ui.Rereads
 import dev.hermeskotlin.ui.chat.ModelPickerState
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.FlowPreview
-import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -103,76 +106,98 @@ class ScheduledViewModel(
     private val _state = MutableStateFlow(ScheduledUiState())
     val state: StateFlow<ScheduledUiState> = _state.asStateFlow()
 
-    private var gateway: SavedGateway? = null
-    private var runsJob: Job? = null
+    /** What the page is of: a gateway's jobs, or with an owner one bot's routines there. */
+    private data class Binding(val gateway: SavedGateway, val owner: RoutineOwner?)
+
+    private val bound = MutableStateFlow<Binding?>(null)
+    private val gateway: SavedGateway? get() = bound.value?.gateway
 
     /** The bot whose routines these are; null for every scheduled job. */
-    private var owner: RoutineOwner? = null
+    private val owner: RoutineOwner? get() = bound.value?.owner
 
-    /** The page is on screen; it only follows the gateway's changes then. */
-    private var visible = false
+    /** The page is on screen ([setVisible]). */
+    private val visible = MutableStateFlow(false)
+
+    /** Every job, each with its whole prompt, comes in one answer. */
+    private val jobReads = Rereads(connection, visible, CHANGES_EVERY_MS)
+    private val runReads = Rereads(connection, visible, CHANGES_EVERY_MS)
+
+    /** Counts the changes made here, so a list asked for before one can't undo it on screen. */
+    private var changesHere = 0
 
     /** Counts the times the form opened or closed, so a save that outlives its form can tell. */
     private var editorGeneration = 0
 
     init {
+        viewModelScope.launch {
+            bound.collectLatest { of -> if (of != null) jobReads.follow { readJobs(of) } }
+        }
+        viewModelScope.launch {
+            combine(bound, _state) { of, state -> of to state.openJobId }.distinctUntilChanged().collectLatest { (of, jobId) ->
+                if (of != null && jobId != null) runReads.follow { readRuns(of, jobId) }
+            }
+        }
         observeServerChanges()
     }
 
     fun bind(gateway: SavedGateway, owner: RoutineOwner? = null) {
-        if (this.gateway == gateway && this.owner == owner) return
-        this.gateway = gateway
-        this.owner = owner
+        val of = Binding(gateway, owner)
+        if (bound.value == of) return
         editorGeneration++
         _state.value = ScheduledUiState()
         _modelPicker.value = ModelPickerState()
         modelsOf = null
-        refresh()
+        bound.value = of
     }
 
     /**
-     * Whether the page shows. This view model outlives it, and each read brings every job with its whole prompt, so
-     * out of sight nothing is read; coming into sight reads what changed meanwhile.
+     * Whether the page shows. This view model outlives it, so out of sight nothing is read; coming into sight reads
+     * what changed meanwhile.
      */
     fun setVisible(visible: Boolean) {
-        val was = this.visible
-        this.visible = visible
-        // Just bound, the first read is on its way already.
-        if (visible && !was && !_state.value.loading) refresh()
+        if (visible && !this.visible.value) refresh()
+        this.visible.value = visible
     }
 
     /** Refetches the jobs, and the open job's runs. */
     override fun refresh() {
-        val url = gateway?.gatewayUrl ?: return
-        val owner = owner
-        viewModelScope.launch {
-            val result = api.jobs(url)
-            if (gateway?.gatewayUrl != url || this@ScheduledViewModel.owner != owner) return@launch
-            _state.update { state ->
-                when (result) {
-                    is ApiResult.Success -> state.copy(
-                        jobs = result.value.filter { owner == null || it.isRoutineOf(owner.profile) },
-                        loading = false,
-                        error = null,
-                    )
-                    else -> state.copy(
-                        loading = false,
-                        error = result.errorMessage.takeIf { state.jobs.isEmpty() },
-                        sessionExpired = result == ApiResult.SessionExpired,
-                    )
-                }
+        jobReads.now()
+        runReads.now()
+    }
+
+    /** False when there was no answer, so it's asked again. */
+    private suspend fun readJobs(of: Binding): Boolean {
+        val changesBefore = changesHere
+        val result = api.jobs(of.gateway.gatewayUrl)
+        if (bound.value != of) return true
+        if (changesHere != changesBefore) {
+            jobReads.now()
+            return true
+        }
+        _state.update { state ->
+            when (result) {
+                is ApiResult.Success -> state.copy(
+                    jobs = result.value.filter { of.owner == null || it.isRoutineOf(of.owner.profile) },
+                    loading = false,
+                    error = null,
+                )
+                else -> state.copy(
+                    loading = false,
+                    error = result.errorMessage.takeIf { state.jobs.isEmpty() },
+                    sessionExpired = result == ApiResult.SessionExpired,
+                )
             }
         }
-        _state.value.openJobId?.let(::loadRuns)
+        // An expired sign-in shows the sign-in screen; asking again wouldn't help.
+        return result is ApiResult.Success || result == ApiResult.SessionExpired
     }
 
     override fun openJob(jobId: String) {
-        _state.update { it.copy(openJobId = jobId, runs = emptyList(), runsError = null) }
-        loadRuns(jobId)
+        _state.update { it.copy(openJobId = jobId, runs = emptyList(), runsLoading = true, runsError = null) }
+        runReads.now()
     }
 
     override fun closeJob() {
-        runsJob?.cancel()
         _state.update { it.copy(openJobId = null, runs = emptyList(), runsLoading = false, runsError = null) }
     }
 
@@ -350,6 +375,7 @@ class ScheduledViewModel(
             _state.update { state ->
                 when (result) {
                     is ApiResult.Success -> {
+                        changesHere++
                         val saved = result.value
                         val known = state.jobs.any { it.id == saved.id }
                         val jobs = if (known) state.jobs.map { if (it.id == saved.id) saved else it } else listOf(saved) + state.jobs
@@ -367,6 +393,7 @@ class ScheduledViewModel(
                                 jobs = jobs,
                                 openJobId = saved.id,
                                 runs = if (state.openJobId == saved.id) state.runs else emptyList(),
+                                runsLoading = state.openJobId != saved.id || state.runsLoading,
                                 message = message,
                             )
                         } else {
@@ -386,7 +413,6 @@ class ScheduledViewModel(
                     }
                 }
             }
-            if (formOpen) (result as? ApiResult.Success)?.value?.let { if (existing == null) loadRuns(it.id) }
         }
     }
 
@@ -402,7 +428,10 @@ class ScheduledViewModel(
         viewModelScope.launch {
             val result = api.delete(url, job.id, job.profile)
             if (gateway?.gatewayUrl != url || this@ScheduledViewModel.owner != owner) return@launch
-            if (result is ApiResult.Success && _state.value.openJobId == job.id) closeJob()
+            if (result is ApiResult.Success) {
+                changesHere++
+                if (_state.value.openJobId == job.id) closeJob()
+            }
             _state.update { state ->
                 when (result) {
                     is ApiResult.Success -> state.copy(
@@ -448,6 +477,8 @@ class ScheduledViewModel(
         _state.update { it.copy(busy = true) }
         viewModelScope.launch {
             val result = call(url).withProfile(before?.profile)
+            if (gateway?.gatewayUrl != url) return@launch
+            if (result is ApiResult.Success) changesHere++
             _state.update { state ->
                 when (result) {
                     is ApiResult.Success -> state.copy(
@@ -462,43 +493,60 @@ class ScheduledViewModel(
                     )
                 }
             }
-            if (result is ApiResult.Success) _state.value.openJobId?.let(::loadRuns)
+            if (result is ApiResult.Success) runReads.now()
         }
     }
 
-    private fun loadRuns(jobId: String) {
-        val url = gateway?.gatewayUrl ?: return
+    /** False when there was no answer, so it's asked again. */
+    private suspend fun readRuns(of: Binding, jobId: String): Boolean {
         val profile = _state.value.jobs.firstOrNull { it.id == jobId }?.profile
-        runsJob?.cancel()
-        _state.update { it.copy(runsLoading = it.runs.isEmpty()) }
-        runsJob = viewModelScope.launch {
-            val result = api.runs(url, jobId, profile = profile)
-            _state.update { state ->
-                if (state.openJobId != jobId) return@update state
-                when (result) {
-                    is ApiResult.Success -> state.copy(runs = result.value, runsLoading = false, runsError = null)
-                    else -> state.copy(
-                        runsLoading = false,
-                        runsError = result.errorMessage.takeIf { state.runs.isEmpty() },
-                        sessionExpired = result == ApiResult.SessionExpired,
-                    )
-                }
+        val result = api.runs(of.gateway.gatewayUrl, jobId, profile = profile)
+        if (bound.value != of || _state.value.openJobId != jobId) return true
+        val before = _state.value
+        _state.update { state ->
+            when (result) {
+                is ApiResult.Success -> state.copy(runs = result.value, runsLoading = false, runsError = null)
+                else -> state.copy(
+                    runsLoading = false,
+                    runsError = result.errorMessage.takeIf { state.runs.isEmpty() },
+                    sessionExpired = result == ApiResult.SessionExpired,
+                )
+            }
+        }
+        // A run that started or ended moved its job's last and next run too.
+        val known = before.runs.takeUnless { before.runsLoading }?.map { it.id to it.isActive }
+        if (known != null && result is ApiResult.Success && known != result.value.map { it.id to it.isActive }) jobReads.changed()
+        return result is ApiResult.Success || result == ApiResult.SessionExpired
+    }
+
+    /**
+     * A finished run shows up as a changed session, and a job added, edited or removed anywhere (the agent's cron
+     * tool, the CLI, Desktop) as `cron.changed`, which the gateway only says of the profile it runs as. A changed
+     * session is mostly an agent at work, every 2 s, so for those the whole job list is read once a minute.
+     */
+    private fun observeServerChanges() {
+        viewModelScope.launch {
+            connection.events.filter { it.type == "cron.changed" }.collect {
+                jobReads.changed()
+                runReads.changed()
+            }
+        }
+        val sessions = connection.events.filter { it.type == "sessions.changed" }
+        viewModelScope.launch { sessions.collect { runReads.changed() } }
+        viewModelScope.launch {
+            sessions.conflate().collect {
+                jobReads.changed()
+                delay(JOBS_FOR_SESSIONS_EVERY_MS)
             }
         }
     }
 
-    /**
-     * A finished run shows up as a changed session, and a job added, edited or removed anywhere (the
-     * agent's cron tool, the CLI, Desktop) as `cron.changed`; refetch so the list and runs stay current.
-     */
-    @OptIn(FlowPreview::class)
-    private fun observeServerChanges() {
-        viewModelScope.launch {
-            connection.events
-                .filter { it.type == "sessions.changed" || it.type == "cron.changed" }
-                .debounce(1_000)
-                .collect { if (visible) refresh() }
-        }
+    private companion object {
+        /** How often a run of changes is read. */
+        const val CHANGES_EVERY_MS = 5_000L
+
+        /** How often changed sessions read the jobs, as often as the sidebar reads the bots' routines. */
+        const val JOBS_FOR_SESSIONS_EVERY_MS = 60_000L
     }
 }
 

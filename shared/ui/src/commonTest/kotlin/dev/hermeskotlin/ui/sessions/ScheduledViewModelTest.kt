@@ -69,13 +69,26 @@ class ScheduledViewModelTest {
     private var createdBody: String? = null
     private var updatedBody: String? = null
 
-    /** The gateway's events, for a test that connects ([connected]). */
-    private val frames = Channel<String>(Channel.UNLIMITED)
+    private var runsBody = """{"runs":[]}"""
+
+    /** The gateway's events over the socket now open, for a test that connects ([viewModel]). */
+    private var frames = Channel<String>(Channel.UNLIMITED)
+    private lateinit var connection: GatewayConnection
 
     private fun event(type: String) {
         frames.trySend("""{"jsonrpc":"2.0","method":"event","params":{"type":"$type","payload":{}}}""")
     }
 
+    /** A new socket, the first or after a lost link. */
+    private suspend fun connect() {
+        connection.stop()
+        frames = Channel(Channel.UNLIMITED)
+        event("gateway.ready")
+        connection.start(gateway.gatewayUrl)
+        connection.state.first { it is ConnectionState.Connected }
+    }
+
+    /** The view model of a page on screen. */
     private suspend fun viewModel(connected: Boolean = false, jobs: suspend (String) -> String = { jobsBody }): ScheduledViewModel {
         // On the test dispatcher, so no request is still finishing on another thread when a test ends.
         val config = MockEngineConfig()
@@ -105,24 +118,23 @@ class ScheduledViewModelTest {
                 }
                 request.url.encodedPath == "/api/cron/jobs" -> respond(jobs(request.url.host), HttpStatusCode.OK, json)
                 request.url.encodedPath == "/api/auth/ws-ticket" -> respond("""{"ticket":"T","ttl_seconds":30}""", HttpStatusCode.OK, json)
-                request.url.encodedPath.endsWith("/runs") -> respond("""{"runs":[]}""", HttpStatusCode.OK, json)
+                request.url.encodedPath.endsWith("/runs") -> respond(runsBody, HttpStatusCode.OK, json)
                 else -> respond("""{"targets":[]}""", HttpStatusCode.OK, json)
             }
         }
         val cookies = PersistentCookiesStorage(InMemoryKeyValueStore())
         val client = createHttpClient(MockEngine(config), cookies)
-        val socket = object : RpcTransport {
-            override val incoming: Flow<String> = frames.receiveAsFlow()
-            override suspend fun send(text: String) = Unit
-            override suspend fun close(code: Short, reason: String) { frames.close() }
+        val openSocket: () -> RpcTransport = {
+            val events = frames
+            object : RpcTransport {
+                override val incoming: Flow<String> = events.receiveAsFlow()
+                override suspend fun send(text: String) = Unit
+                override suspend fun close(code: Short, reason: String) { events.close() }
+            }
         }
-        val connection = GatewayConnection(AuthApi(client, cookies), { _, _ -> socket }, CoroutineScope(dispatcher))
-        if (connected) {
-            event("gateway.ready")
-            connection.start(gateway.gatewayUrl)
-            connection.state.first { it is ConnectionState.Connected }
-        }
-        return ScheduledViewModel(CronApi(client), connection, ModelsApi(connection))
+        connection = GatewayConnection(AuthApi(client, cookies), { _, _ -> openSocket() }, CoroutineScope(dispatcher))
+        if (connected) connect()
+        return ScheduledViewModel(CronApi(client), connection, ModelsApi(connection)).apply { setVisible(true) }
     }
 
     private suspend fun ScheduledViewModel.awaitLoaded() = state.first { !it.loading }
@@ -195,18 +207,20 @@ class ScheduledViewModelTest {
         var reads = 0
         val vm = viewModel(connected = true) { reads++; delay(100); jobsBody }
         vm.bind(gateway)
-        vm.setVisible(true)
         vm.awaitLoaded()
         assertEquals(1, reads)
 
-        // A run finishes while the page shows.
-        event("sessions.changed")
-        delay(2_000)
+        // Another client removes the job while the page shows.
+        delay(10_000)
+        jobsBody = "[]"
+        event("cron.changed")
+        delay(1_000)
         assertEquals(2, reads)
+        assertTrue(vm.state.value.jobs.isEmpty())
 
         // The user goes back to a chat; agents work on for a while.
         vm.setVisible(false)
-        repeat(10) {
+        repeat(20) {
             event("sessions.changed")
             event("cron.changed")
             delay(5_000)
@@ -214,11 +228,152 @@ class ScheduledViewModelTest {
         assertEquals(2, reads)
 
         // Back on the page, it shows the jobs as they are now.
-        jobsBody = "[]"
+        jobsBody = routinesBody
         vm.setVisible(true)
-        vm.state.first { it.jobs.isEmpty() }
+        delay(1_000)
         assertEquals(3, reads)
+        assertEquals(4, vm.state.value.jobs.size)
+    }
+
+    @Test
+    fun anAgentAtWorkDoesNotReadAllJobsAtEachOfItsEvents() = runTest(dispatcher) {
+        var reads = 0
+        val vm = viewModel(connected = true) { reads++; delay(100); jobsBody }
+        vm.bind(gateway)
+        vm.awaitLoaded()
+
+        // Two minutes of one event every 2 s.
+        repeat(60) {
+            event("sessions.changed")
+            delay(2_000)
+        }
+        assertEquals(3, reads)
+
+        // What the last of them changed still comes, though nothing follows it.
+        jobsBody = "[]"
+        delay(60_000)
+        assertTrue(vm.state.value.jobs.isEmpty())
+        assertEquals(4, reads)
+        delay(600_000)
+        assertEquals(4, reads)
+    }
+
+    @Test
+    fun aRunThatEndsBringsItsJobUpToDate() = runTest(dispatcher) {
+        fun run(active: Boolean) = """{"runs":[{"id":"run1","source":"cron","started_at":1700000000,"is_active":$active}]}"""
+        runsBody = run(active = true)
+        val vm = viewModel(connected = true)
+        vm.bind(gateway)
+        vm.awaitLoaded()
+        vm.openJob("a1")
+        // The minute's read for changed sessions is behind it.
+        event("sessions.changed")
+        delay(10_000)
+
+        // The gateway tells of a job of another profile only by its run's session.
+        runsBody = run(active = false)
+        jobsBody = """[{"id":"a1","name":"Briefing","profile":"work","last_status":"error"}]"""
+        event("sessions.changed")
+        delay(10_000)
+        assertFalse(vm.state.value.runs.single().isActive)
+        assertEquals("error", vm.state.value.openJob?.lastStatus)
+    }
+
+    @Test
+    fun aJobRemovedOutOfSightDuringTheFirstReadIsGoneOnReturn() = runTest(dispatcher) {
+        val vm = viewModel(connected = true) { jobsBody.also { delay(5_000) } }
+        vm.bind(gateway)
+        delay(100)
         vm.setVisible(false)
+        jobsBody = "[]"
+        event("cron.changed")
+        delay(2_000)
+
+        vm.setVisible(true)
+        delay(15_000)
+        assertTrue(vm.state.value.jobs.isEmpty())
+    }
+
+    @Test
+    fun aSlowEarlierAnswerDoesNotReplaceANewerOne() = runTest(dispatcher) {
+        var reads = 0
+        val vm = viewModel(connected = true) { jobsBody.also { delay(if (++reads == 2) 5_000 else 100) } }
+        vm.bind(gateway)
+        vm.awaitLoaded()
+        vm.refresh()
+        delay(1_000)
+        jobsBody = "[]"
+        vm.refresh()
+        delay(4_000)
+        vm.state.first { it.jobs.isEmpty() }
+        delay(20_000)
+        assertTrue(vm.state.value.jobs.isEmpty())
+    }
+
+    @Test
+    fun jobsThatCouldNotBeReadOnReturnAreReadAgain() = runTest(dispatcher) {
+        var reads = 0
+        var cutOff = false
+        val vm = viewModel(connected = true) { reads++; if (cutOff) "cut off" else jobsBody }
+        vm.bind(gateway)
+        vm.awaitLoaded()
+        vm.setVisible(false)
+        jobsBody = "[]"
+        cutOff = true
+
+        vm.setVisible(true)
+        delay(120_000)
+        // A link that stays bad is asked less and less: after 2, 4, 8, 16 and 32 s, then once a minute.
+        assertEquals(7, reads)
+        cutOff = false
+        delay(60_000)
+        assertTrue(vm.state.value.jobs.isEmpty())
+        assertEquals(8, reads)
+        delay(600_000)
+        assertEquals(8, reads)
+    }
+
+    @Test
+    fun aNewConnectionReadsTheJobsAndTheOpenJobsRunsAgain() = runTest(dispatcher) {
+        val vm = viewModel(connected = true)
+        vm.bind(gateway, RoutineOwner("scribe", "Scribe"))
+        vm.awaitLoaded()
+        jobsBody = routinesBody
+        vm.refresh()
+        vm.state.first { it.jobs.size == 2 }
+        vm.openJob("r1")
+        vm.state.first { !it.runsLoading }
+
+        // The routine runs, and is removed from the page's other job, while the link is down.
+        connection.stop()
+        delay(1_000)
+        jobsBody = """[{"id":"r1","name":"[bot:scribe] Morning brief","profile":"scribe","last_status":"ok"}]"""
+        runsBody = """{"runs":[{"id":"run1","source":"cron","started_at":1700000000}]}"""
+        connect()
+        delay(1_000)
+        assertEquals("ok", vm.state.value.jobs.single().lastStatus)
+        assertEquals("run1", vm.state.value.runs.single().id)
+    }
+
+    @Test
+    fun aListAskedForBeforeADeleteDoesNotBringTheJobBack() = runTest(dispatcher) {
+        var slow = false
+        val vm = viewModel { jobsBody.also { if (slow) delay(5_000) } }
+        vm.bind(gateway)
+        vm.awaitLoaded()
+        vm.openJob("a1")
+        slow = true
+        vm.refresh()
+        delay(1_000)
+
+        vm.deleteJob()
+        jobsBody = "[]"
+        deleteGate.complete(Unit)
+        vm.state.first { !it.busy }
+        delay(4_500)
+        assertTrue(vm.state.value.jobs.isEmpty())
+        delay(10_000)
+        assertTrue(vm.state.value.jobs.isEmpty())
     }
 
     @Test

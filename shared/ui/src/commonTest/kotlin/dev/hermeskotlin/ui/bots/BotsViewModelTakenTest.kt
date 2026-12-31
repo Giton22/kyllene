@@ -174,6 +174,8 @@ class BotsViewModelTakenTest {
         chats: BotChats? = null,
         onConnection: (GatewayConnection) -> Unit = {},
         cronJobs: () -> String = { """{"jobs":[]}""" },
+        /** The socket of each connection after the first, for a test that loses the link. */
+        nextSocket: () -> RaceGateway = { socket },
         history: suspend (String?, Int) -> Pair<HttpStatusCode, String> = { _, _ -> error("Unexpected history request") },
     ): BotsViewModel {
         val config = MockEngineConfig()
@@ -193,7 +195,8 @@ class BotsViewModelTakenTest {
         val cookies = PersistentCookiesStorage(InMemoryKeyValueStore())
         val client = createHttpClient(MockEngine(config), cookies)
         val scope = CoroutineScope(dispatcher)
-        val connection = GatewayConnection(AuthApi(client, cookies), { _, _ -> socket }, scope)
+        var opened = 0
+        val connection = GatewayConnection(AuthApi(client, cookies), { _, _ -> if (opened++ == 0) socket else nextSocket() }, scope)
         connection.start(gateway.gatewayUrl)
         (connection.state.first { it is ConnectionState.Connected } as ConnectionState.Connected).client.ready.await()
         onConnection(connection)
@@ -787,6 +790,45 @@ class BotsViewModelTakenTest {
             delay(10_000)
             assertEquals(3, cronReads)
             assertEquals(setOf("work"), vm.failingRoutines.first { it.isNotEmpty() }.keys)
+        }
+    }
+
+    @Test
+    fun aRoutineThatFailedWhileTheLinkWasDownIsMarkedOnceItIsBack() = runTest(dispatcher, timeout = 10.seconds) {
+        fun socket() = RaceGateway(CoroutineScope(dispatcher), authority = false, fixedRoster = """{"profiles":[{"name":"work"}],"bot_mode_protocol":true}""")
+        lateinit var connection: GatewayConnection
+        var cronReads = 0
+        var jobs = "[]"
+        val vm = viewModel(socket(), onConnection = { connection = it }, cronJobs = { cronReads++; jobs }, nextSocket = ::socket)
+        vm.bind(gateway.gatewayUrl)
+        vm.state.first { it.all.size == 1 }
+        try {
+            // The Chats side, whose Bots tab counts the failing routines.
+            vm.setVisible(true)
+            delay(5_000)
+            assertEquals(1, cronReads)
+
+            connection.stop()
+            delay(5_000)
+            jobs = """[{"id":"r","name":"[bot:work] Brief","profile":"work","last_status":"error","last_error":"No model"}]"""
+            connection.start(gateway.gatewayUrl)
+            delay(1_000)
+            assertEquals(2, cronReads)
+            assertEquals(setOf("work"), vm.failingRoutines.first { it.isNotEmpty() }.keys)
+
+            // Down and back with the sidebar closed: read once it opens.
+            vm.setVisible(false)
+            connection.stop()
+            jobs = "[]"
+            connection.start(gateway.gatewayUrl)
+            delay(120_000)
+            assertEquals(2, cronReads)
+            vm.setVisible(true)
+            delay(1_000)
+            assertEquals(3, cronReads)
+            assertEquals(emptyMap(), vm.failingRoutines.value)
+        } finally {
+            vm.setVisible(false)
         }
     }
 

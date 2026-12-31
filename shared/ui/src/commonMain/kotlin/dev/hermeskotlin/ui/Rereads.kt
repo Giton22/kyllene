@@ -1,0 +1,87 @@
+package dev.hermeskotlin.ui
+
+import dev.hermeskotlin.core.connection.ConnectionState
+import dev.hermeskotlin.core.connection.GatewayConnection
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.yield
+
+/**
+ * Keeps a large answer of the gateway's right while it's on screen ([showing]) without asking for it at every event.
+ * It is read one at a time, so an older answer never lands on a newer one, and what changes during a read is read after
+ * it. A new connection reads again, as the gateway doesn't repeat what it said while there was none. A read that failed
+ * is tried again, each time later. Out of sight it only remembers that there is something to read.
+ */
+internal class Rereads(
+    private val connection: GatewayConnection,
+    showing: Flow<Boolean>,
+    /** How often a run of changes ([changed]) is read; the first is read at once. */
+    private val everyMs: Long,
+) {
+    private enum class Due { No, Soon, Now }
+
+    private val due = MutableStateFlow(Due.No)
+    private val onScreen = combine(showing, connection.idle) { shows, idle -> shows && !idle }
+
+    /** It may have changed: read it, but not more often than [everyMs]. */
+    fun changed() = due.update { maxOf(it, Due.Soon) }
+
+    /** Read it without waiting: the user asked, or what's shown can't be trusted. */
+    fun now() {
+        due.value = Due.Now
+    }
+
+    /** Reads it now and then as needed, until cancelled. [read] says whether it got an answer; without one it's called again. */
+    suspend fun follow(read: suspend () -> Boolean): Unit = coroutineScope {
+        now()
+        var link = client()
+        launch {
+            connection.state.map { client() }.collect {
+                if (it == null || it === link) return@collect
+                link = it
+                now()
+            }
+        }
+        // Back on screen, what it missed isn't kept waiting.
+        launch { onScreen.collect { shown -> if (shown) due.update { if (it == Due.Soon) Due.Now else it } } }
+        var retryMs = RETRY_MS
+        while (true) {
+            combine(due, onScreen) { due, shown -> shown && due != Due.No }.first { it }
+            // The gateway says one thing in several events; one read covers them.
+            waitUnlessNow(SETTLE_MS)
+            // So does what is asked in the same moment: a page bound, shown and refreshed is read once.
+            yield()
+            if (!onScreen.first()) continue
+            due.value = Due.No
+            if (read()) {
+                retryMs = RETRY_MS
+                waitUnlessNow(everyMs)
+            } else {
+                changed()
+                waitUnlessNow(retryMs)
+                retryMs = minOf(retryMs * 2, RETRY_MAX_MS)
+            }
+        }
+    }
+
+    private fun client() = (connection.state.value as? ConnectionState.Connected)?.client
+
+    private suspend fun waitUnlessNow(ms: Long) {
+        withTimeoutOrNull(ms) { due.first { it == Due.Now } }
+    }
+
+    private companion object {
+        const val SETTLE_MS = 400L
+
+        /** The waits after failed reads, doubled each time: a link that lost one answer would likely lose the next. */
+        const val RETRY_MS = 2_000L
+        const val RETRY_MAX_MS = 60_000L
+    }
+}

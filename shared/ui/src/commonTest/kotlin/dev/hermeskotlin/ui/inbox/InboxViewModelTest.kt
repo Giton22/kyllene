@@ -35,6 +35,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.receiveAsFlow
@@ -127,16 +128,20 @@ class InboxViewModelTest {
 
     private val notices = Notices()
 
-    private suspend fun TestScope.viewModel(socket: PluginGateway): InboxViewModel {
+    private var jobsBody = """[{"id":"a","name":"A"},{"id":"b","name":"B"}]"""
+    private lateinit var connection: GatewayConnection
+
+    private suspend fun TestScope.viewModel(socket: PluginGateway, nextSocket: () -> PluginGateway = { socket }): InboxViewModel {
         val config = MockEngineConfig()
         config.dispatcher = dispatcher
         config.addHandler { request ->
-            if (request.url.encodedPath == "/api/cron/jobs") respond("""[{"id":"a","name":"A"},{"id":"b","name":"B"}]""", HttpStatusCode.OK, json)
+            if (request.url.encodedPath == "/api/cron/jobs") respond(jobsBody, HttpStatusCode.OK, json)
             else respond("""{"ticket":"T","ttl_seconds":30}""", HttpStatusCode.OK, json)
         }
         val cookies = PersistentCookiesStorage(InMemoryKeyValueStore())
         val client = createHttpClient(MockEngine(config), cookies)
-        val connection = GatewayConnection(AuthApi(client, cookies), { _, _ -> socket }, backgroundScope)
+        var opened = 0
+        connection = GatewayConnection(AuthApi(client, cookies), { _, _ -> if (opened++ == 0) socket else nextSocket() }, backgroundScope)
         connection.start(one.gatewayUrl)
         connection.state.first { it is ConnectionState.Connected }
         val settings = SettingsStore(InMemoryKeyValueStore(), backgroundScope)
@@ -355,6 +360,36 @@ class InboxViewModelTest {
         vm.setVisible(true)
         assertTrue(vm.state.value.followingLoaded)
         assertEquals(Follow.Quiet, vm.state.value.following.default)
+    }
+
+    @Test
+    fun theFollowPagesJobsAreReadAgainAfterALostLinkAndAFailedRead() = runTest(dispatcher) {
+        fun socket() = PluginGateway(CoroutineScope(dispatcher)) { arg ->
+            if (arg.startsWith("inbox")) """{"ok":true,"runs":[]}""" else """{"ok":true,"jobs":{},"failures":false,"default":"quiet"}"""
+        }
+        val vm = viewModel(socket(), ::socket)
+        vm.bind(one)
+        vm.setVisible(true)
+        vm.chooseJobs()
+        delay(1_000)
+        assertEquals(listOf("a", "b"), vm.state.value.jobs.map { it.id })
+
+        connection.stop()
+        delay(1_000)
+        jobsBody = """[{"id":"b","name":"B"}]"""
+        connection.start(one.gatewayUrl)
+        delay(1_000)
+        assertEquals(listOf("b"), vm.state.value.jobs.map { it.id })
+
+        // Opened again when the read fails: the page keeps what it had and asks again by itself.
+        vm.closeJobs()
+        jobsBody = "cut off"
+        vm.chooseJobs()
+        delay(1_000)
+        assertEquals(listOf("b"), vm.state.value.jobs.map { it.id })
+        jobsBody = """[{"id":"c","name":"C"}]"""
+        delay(5_000)
+        assertEquals(listOf("c"), vm.state.value.jobs.map { it.id })
     }
 
     @Test
