@@ -705,11 +705,12 @@ class BotsViewModelTakenTest {
         )
         vm.bind(gateway.gatewayUrl)
         vm.state.first { it.all.size == 1 }
+        vm.setVisible(true)
         while (cronReads < 1) delay(10)
         runCurrent()
         val beforeIdle = cronReads
 
-        // Stay on Chats tab (sidebar hidden, not watching Bots roster), go idle, and receive cron.changed.
+        // Stay on Chats tab (sidebar open, not watching Bots roster), go idle, and receive cron.changed.
         connection.setIdle(true)
         runCurrent()
         socket.emit("cron.changed")
@@ -722,5 +723,85 @@ class BotsViewModelTakenTest {
         delay(10)
         runCurrent()
         assertEquals(beforeIdle + 1, cronReads)
+        vm.setVisible(false)
+    }
+
+    /** A bots sidebar whose roster has the bot `work`, closed again at the end of [block], pass or fail: open, it polls forever. */
+    private suspend fun withSidebar(cronJobs: () -> String, block: suspend (BotsViewModel, RaceGateway) -> Unit) {
+        val socket = RaceGateway(CoroutineScope(dispatcher), authority = false, fixedRoster = """{"profiles":[{"name":"work"}],"bot_mode_protocol":true}""")
+        val vm = viewModel(socket, cronJobs = cronJobs)
+        vm.bind(gateway.gatewayUrl)
+        vm.state.first { it.all.size == 1 }
+        try {
+            block(vm, socket)
+        } finally {
+            vm.setVisible(false)
+        }
+    }
+
+    @Test
+    fun routinesAreNotReadWhileTheSidebarIsClosed() = runTest(dispatcher, timeout = 10.seconds) {
+        var cronReads = 0
+        withSidebar(cronJobs = { cronReads++; "[]" }) { vm, socket ->
+            // The scheduler's ticks, while the user reads a chat.
+            repeat(20) {
+                socket.emit("cron.changed")
+                delay(5_000)
+            }
+            assertEquals(0, cronReads)
+
+            // The sidebar opens: one read brings what all of them changed.
+            vm.setVisible(true)
+            delay(10)
+            assertEquals(1, cronReads)
+
+            // Opened again with nothing new, it has nothing to read.
+            vm.setVisible(false)
+            delay(10)
+            vm.setVisible(true)
+            delay(1_000)
+            assertEquals(1, cronReads)
+        }
+    }
+
+    @Test
+    fun aBurstOfChangedRoutinesIsReadAtOnceAndThenOnTheMinute() = runTest(dispatcher, timeout = 10.seconds) {
+        var cronReads = 0
+        var jobs = "[]"
+        withSidebar(cronJobs = { cronReads++; jobs }) { vm, socket ->
+            vm.setVisible(true)
+            delay(61_000)
+            assertEquals(1, cronReads)
+
+            socket.emit("cron.changed")
+            delay(1_000)
+            assertEquals(2, cronReads)
+
+            // Ten more within the minute, the last with a routine that failed.
+            repeat(10) {
+                if (it == 9) jobs = """[{"id":"r","name":"[bot:work] Brief","profile":"work","last_status":"error","last_error":"No model"}]"""
+                socket.emit("cron.changed")
+                delay(5_000)
+            }
+            assertEquals(2, cronReads)
+            delay(10_000)
+            assertEquals(3, cronReads)
+            assertEquals(setOf("work"), vm.failingRoutines.first { it.isNotEmpty() }.keys)
+        }
+    }
+
+    @Test
+    fun routinesThatCouldNotBeReadAreReadAgain() = runTest(dispatcher, timeout = 10.seconds) {
+        var cronReads = 0
+        withSidebar(cronJobs = {
+            if (++cronReads == 1) "cut off" else """[{"id":"r","name":"[bot:work] Brief","profile":"work","last_status":"error","last_error":"No model"}]"""
+        }) { vm, _ ->
+            vm.setVisible(true)
+            delay(1_000)
+            assertEquals(1, cronReads)
+            delay(60_000)
+            assertEquals(2, cronReads)
+            assertEquals(setOf("work"), vm.failingRoutines.first { it.isNotEmpty() }.keys)
+        }
     }
 }

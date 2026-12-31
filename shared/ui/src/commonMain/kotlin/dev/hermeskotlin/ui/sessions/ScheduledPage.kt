@@ -40,6 +40,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -143,8 +144,11 @@ internal fun ScheduledPage(
     val state = viewModel.state.collectAsStateWithLifecycle().value
     val job = state.openJob
 
-    LaunchedEffect(gateway, owner) { viewModel.bind(gateway, owner) }
-    LaunchedEffect(Unit) { viewModel.refresh() }
+    DisposableEffect(gateway, owner, visible) {
+        viewModel.bind(gateway, owner)
+        viewModel.setVisible(visible)
+        onDispose { viewModel.setVisible(false) }
+    }
     // Consume before the callback: the route changes on it, and the view model outlives the screen,
     // so a stale flag must not bounce the next mount after a fresh sign-in.
     LaunchedEffect(state.sessionExpired) {

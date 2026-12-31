@@ -3,6 +3,7 @@ package dev.hermeskotlin.ui.sessions
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import dev.hermeskotlin.core.auth.AuthApi
 import dev.hermeskotlin.core.auth.PersistentCookiesStorage
+import dev.hermeskotlin.core.connection.ConnectionState
 import dev.hermeskotlin.core.connection.GatewayConnection
 import dev.hermeskotlin.core.cron.CronApi
 import dev.hermeskotlin.core.gateway.SavedGateway
@@ -11,6 +12,7 @@ import dev.hermeskotlin.core.models.ModelOption
 import dev.hermeskotlin.core.models.ModelProvider
 import dev.hermeskotlin.core.models.ModelsApi
 import dev.hermeskotlin.core.network.createHttpClient
+import dev.hermeskotlin.core.rpc.RpcTransport
 import dev.hermeskotlin.core.storage.InMemoryKeyValueStore
 import dev.hermeskotlin.core.chat.ChatState
 import dev.hermeskotlin.ui.chat.ModelPickerState
@@ -27,7 +29,11 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
@@ -63,7 +69,14 @@ class ScheduledViewModelTest {
     private var createdBody: String? = null
     private var updatedBody: String? = null
 
-    private fun viewModel(jobs: suspend (String) -> String = { jobsBody }): ScheduledViewModel {
+    /** The gateway's events, for a test that connects ([connected]). */
+    private val frames = Channel<String>(Channel.UNLIMITED)
+
+    private fun event(type: String) {
+        frames.trySend("""{"jsonrpc":"2.0","method":"event","params":{"type":"$type","payload":{}}}""")
+    }
+
+    private suspend fun viewModel(connected: Boolean = false, jobs: suspend (String) -> String = { jobsBody }): ScheduledViewModel {
         // On the test dispatcher, so no request is still finishing on another thread when a test ends.
         val config = MockEngineConfig()
         config.dispatcher = dispatcher
@@ -91,13 +104,24 @@ class ScheduledViewModelTest {
                     respond("""{"id":"a1","name":"Briefing","prompt":"Brief me","schedule":{"kind":"cron","expr":"0 9 * * *"}}""", HttpStatusCode.OK, json)
                 }
                 request.url.encodedPath == "/api/cron/jobs" -> respond(jobs(request.url.host), HttpStatusCode.OK, json)
+                request.url.encodedPath == "/api/auth/ws-ticket" -> respond("""{"ticket":"T","ttl_seconds":30}""", HttpStatusCode.OK, json)
                 request.url.encodedPath.endsWith("/runs") -> respond("""{"runs":[]}""", HttpStatusCode.OK, json)
                 else -> respond("""{"targets":[]}""", HttpStatusCode.OK, json)
             }
         }
         val cookies = PersistentCookiesStorage(InMemoryKeyValueStore())
         val client = createHttpClient(MockEngine(config), cookies)
-        val connection = GatewayConnection(AuthApi(client, cookies), { _, _ -> error("not connecting in tests") }, CoroutineScope(dispatcher))
+        val socket = object : RpcTransport {
+            override val incoming: Flow<String> = frames.receiveAsFlow()
+            override suspend fun send(text: String) = Unit
+            override suspend fun close(code: Short, reason: String) { frames.close() }
+        }
+        val connection = GatewayConnection(AuthApi(client, cookies), { _, _ -> socket }, CoroutineScope(dispatcher))
+        if (connected) {
+            event("gateway.ready")
+            connection.start(gateway.gatewayUrl)
+            connection.state.first { it is ConnectionState.Connected }
+        }
         return ScheduledViewModel(CronApi(client), connection, ModelsApi(connection))
     }
 
@@ -164,6 +188,37 @@ class ScheduledViewModelTest {
         gate.complete(Unit)
         testScheduler.runCurrent()
         assertEquals("other.example.ts.net", vm.state.value.jobs.single().name)
+    }
+
+    @Test
+    fun theJobsAreOnlyReadAgainWhileThePageShows() = runTest(dispatcher) {
+        var reads = 0
+        val vm = viewModel(connected = true) { reads++; delay(100); jobsBody }
+        vm.bind(gateway)
+        vm.setVisible(true)
+        vm.awaitLoaded()
+        assertEquals(1, reads)
+
+        // A run finishes while the page shows.
+        event("sessions.changed")
+        delay(2_000)
+        assertEquals(2, reads)
+
+        // The user goes back to a chat; agents work on for a while.
+        vm.setVisible(false)
+        repeat(10) {
+            event("sessions.changed")
+            event("cron.changed")
+            delay(5_000)
+        }
+        assertEquals(2, reads)
+
+        // Back on the page, it shows the jobs as they are now.
+        jobsBody = "[]"
+        vm.setVisible(true)
+        vm.state.first { it.jobs.isEmpty() }
+        assertEquals(3, reads)
+        vm.setVisible(false)
     }
 
     @Test

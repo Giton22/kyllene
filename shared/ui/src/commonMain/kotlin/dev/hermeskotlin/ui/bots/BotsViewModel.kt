@@ -137,8 +137,9 @@ class BotsViewModel(
 
     /** When the routines were last read, in epoch ms; they're read less often than the roster. */
     private var routinesReadAt = 0L
-    /** A `cron.changed` event arrived while idle, so routines must refresh on returning from idle. */
-    private var routinesPending = false
+
+    /** The jobs may have changed since they were last read; they're read again once the sidebar shows. */
+    private val routinesChanged = MutableStateFlow(false)
     private var routineReads = 0L
     private var gatewayBinding = 0L
 
@@ -243,14 +244,21 @@ class BotsViewModel(
                 _state.update { it.copy(unread = it.unread - name) }
             }
         }
-        // A job changed (the launch store's jobs only; others are read on the minute): no waiting a minute.
+        // A job changed (the launch store's jobs only; others are read on the minute). The scheduler's own ticks say
+        // so too, every few seconds on a busy gateway.
         viewModelScope.launch {
-            connection.events.filter { it.type == "cron.changed" }.debounce(EVENT_DEBOUNCE_MS).collect {
-                if (connection.idle.value) {
-                    routinesReadAt = 0L
-                    routinesPending = true
-                } else {
+            connection.events.filter { it.type == "cron.changed" }.debounce(EVENT_DEBOUNCE_MS).collect { routinesChanged.value = true }
+        }
+        // The answer holds every job with its whole prompt, and only the sidebar shows what comes of it: changes are
+        // read while it's on screen, the first at once and more on the minute, and those it missed when it opens.
+        viewModelScope.launch {
+            combine(gateway, visible, connection.state, connection.idle) { url, shown, conn, idle ->
+                url.takeIf { shown && conn is ConnectionState.Connected && !idle }
+            }.distinctUntilChanged().collectLatest { url ->
+                while (url != null) {
+                    routinesChanged.first { it }
                     refreshRoutines()
+                    delay(ROUTINES_EVERY_MS)
                 }
             }
         }
@@ -267,9 +275,7 @@ class BotsViewModel(
             }
                 .distinctUntilChanged()
                 .collect { ready ->
-                    if (!ready) return@collect
-                    if (_state.value.all.isEmpty()) refreshNow()
-                    else if (routinesPending) refreshRoutines()
+                    if (ready && _state.value.all.isEmpty()) refreshNow()
                 }
         }
         // On session-authority gateways, each bot is its own profile authority: keep them in the live poll
@@ -301,7 +307,7 @@ class BotsViewModel(
         routineJobs.value = emptyList()
         routineReads++
         routinesReadAt = 0L
-        routinesPending = false
+        routinesChanged.value = false
         _avatars.value = emptyMap()
         avatarsAsked.clear()
         watched.clear()
@@ -717,15 +723,31 @@ class BotsViewModel(
         rosterShown = rosterReads + 1
     }
 
-    /** Finds each bot's failing routine, at most once a minute; a failed read keeps what was known. */
+    /**
+     * Finds each bot's failing routine, at most once a minute; a failed read keeps what was known. While the sidebar
+     * is closed nothing shows them, so the read waits until it opens.
+     */
     private suspend fun readRoutines(url: GatewayUrl) {
+        if (!visible.value) {
+            routinesChanged.value = true
+            return
+        }
         val now = Clock.System.now().toEpochMilliseconds()
         if (now - routinesReadAt < ROUTINES_EVERY_MS) return
         routinesReadAt = now
-        routinesPending = false
+        routinesChanged.value = false
         val read = ++routineReads
-        val jobs = (cron.jobs(url) as? ApiResult.Success)?.value ?: return
-        if (gateway.value == url && read == routineReads) routineJobs.value = jobs
+        val jobs = cron.jobs(url)
+        if (gateway.value != url || read != routineReads) return
+        if (jobs is ApiResult.Success) {
+            routineJobs.value = jobs.value
+            return
+        }
+        // They're still to be read, but not at once: the link that lost this answer would likely lose the next too.
+        viewModelScope.launch {
+            delay(ROUTINES_EVERY_MS)
+            if (gateway.value == url && read == routineReads) routinesChanged.value = true
+        }
     }
 
     private fun BotsUiState.regroup(ordered: List<Bot>): BotsUiState {

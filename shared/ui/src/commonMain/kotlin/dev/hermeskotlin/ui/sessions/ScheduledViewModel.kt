@@ -109,6 +109,9 @@ class ScheduledViewModel(
     /** The bot whose routines these are; null for every scheduled job. */
     private var owner: RoutineOwner? = null
 
+    /** The page is on screen; it only follows the gateway's changes then. */
+    private var visible = false
+
     /** Counts the times the form opened or closed, so a save that outlives its form can tell. */
     private var editorGeneration = 0
 
@@ -125,6 +128,17 @@ class ScheduledViewModel(
         _modelPicker.value = ModelPickerState()
         modelsOf = null
         refresh()
+    }
+
+    /**
+     * Whether the page shows. This view model outlives it, and each read brings every job with its whole prompt, so
+     * out of sight nothing is read; coming into sight reads what changed meanwhile.
+     */
+    fun setVisible(visible: Boolean) {
+        val was = this.visible
+        this.visible = visible
+        // Just bound, the first read is on its way already.
+        if (visible && !was && !_state.value.loading) refresh()
     }
 
     /** Refetches the jobs, and the open job's runs. */
@@ -483,7 +497,7 @@ class ScheduledViewModel(
             connection.events
                 .filter { it.type == "sessions.changed" || it.type == "cron.changed" }
                 .debounce(1_000)
-                .collect { refresh() }
+                .collect { if (visible) refresh() }
         }
     }
 }
