@@ -854,6 +854,38 @@ class BotsViewModelTakenTest {
     }
 
     @Test
+    fun theBotsTabsCountStaysRightOnHub() = runTest(dispatcher, timeout = 10.seconds) {
+        var cronReads = 0
+        var jobs = "[]"
+        withSidebar(cronJobs = { cronReads++; jobs }) { vm, socket ->
+            val watching = CoroutineScope(dispatcher).launch { vm.needsYou.collect {} }
+            vm.setMode(dev.hermeskotlin.core.bots.SidebarMode.Bots, remember = false)
+            vm.setVisible(true, onHub = true)
+            delay(1_000)
+            assertEquals(1, cronReads)
+            assertEquals(emptyList(), vm.needsYou.value)
+
+            // Hub covers the bots' rows, so an agent at work doesn't have them read.
+            val rosters = socket.sent("profiles.list").size
+            repeat(10) {
+                socket.emit("sessions.changed")
+                delay(2_000)
+            }
+            assertEquals(rosters, socket.sent("profiles.list").size)
+
+            // A routine fails, and later works again.
+            jobs = failedBrief
+            delay(60_000)
+            assertEquals(listOf("work"), vm.needsYou.value.map { it.bot.name })
+            jobs = "[]"
+            delay(60_000)
+            assertEquals(emptyList(), vm.needsYou.value)
+            assertEquals(3, cronReads)
+            watching.cancel()
+        }
+    }
+
+    @Test
     fun aRoutineThatFailedWhileTheLinkWasDownIsMarkedOnceItIsBack() = runTest(dispatcher, timeout = 10.seconds) {
         fun socket() = RaceGateway(CoroutineScope(dispatcher), authority = false, fixedRoster = """{"profiles":[{"name":"work"}],"bot_mode_protocol":true}""")
         lateinit var connection: GatewayConnection

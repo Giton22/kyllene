@@ -138,14 +138,17 @@ class BotsViewModel(
 
     private var gatewayBinding = 0L
 
-    /** Whether the sidebar is on screen ([setVisible]); it stays composed while closed. */
+    /** Whether the bots' side of the sidebar can be on screen ([setVisible]); it stays composed while closed. */
     private val visible = MutableStateFlow(false)
+
+    /** Whether the sidebar's tabs are on screen: the Bots tab's count shows on Hub too, which covers the bots. */
+    private val tabsVisible = MutableStateFlow(false)
 
     /**
      * When [routineJobs] are read. The answer holds every job with its whole prompt, and only the sidebar shows what
      * comes of it, for the bots it lists.
      */
-    private val routines = Rereads(connection, combine(visible, _state) { shown, state -> shown && state.all.isNotEmpty() }, ROUTINES_EVERY_MS)
+    private val routines = Rereads(connection, combine(tabsVisible, _state) { shown, state -> shown && state.all.isNotEmpty() })
 
     /** A Desktop room's copy fills the content area ([setDesktopRoomOpen]); it is read from the roster. */
     private val desktopRoomOpen = MutableStateFlow(false)
@@ -154,7 +157,7 @@ class BotsViewModel(
      * The bots needing the user, most pressing first: the Needs-you section. Worked out only while the
      * sidebar shows, since that asks the gateway for live statuses; hidden, the last list stands.
      */
-    val needsYou: StateFlow<List<NeedsYou>> = visible.flatMapLatest { shown ->
+    val needsYou: StateFlow<List<NeedsYou>> = tabsVisible.flatMapLatest { shown ->
         if (!shown) return@flatMapLatest emptyFlow()
         combine(_state, attention.waiting, troubles, routineJobs) { state, waiting, troubles, jobs ->
             needsYou(state.all, waiting, troubles, failingRoutines(state.all, jobs))
@@ -199,14 +202,14 @@ class BotsViewModel(
         // the gateway reports, and slowly besides.
         viewModelScope.launch {
             // The Bots badge is visible on other tabs too. Keep refreshing while it shows a routine alert.
-            val watchRoster = combine(_mode, failingRoutines) { mode, routines ->
-                mode == SidebarMode.Bots || routines.isNotEmpty()
+            val watchRoster = combine(visible, tabsVisible, _mode, failingRoutines) { shown, tabs, mode, routines ->
+                shown && mode == SidebarMode.Bots || tabs && routines.isNotEmpty()
             }.distinctUntilChanged()
             val linkActive = combine(connection.state, connection.idle) { conn, idle ->
                 conn is ConnectionState.Connected && !idle
             }.distinctUntilChanged()
-            combine(gateway, visible, watchRoster, desktopRoomOpen, linkActive) { url, shown, watch, desktop, ready ->
-                url != null && (shown && watch || desktop) && ready
+            combine(gateway, watchRoster, desktopRoomOpen, linkActive) { url, watch, desktop, ready ->
+                url != null && (watch || desktop) && ready
             }.distinctUntilChanged().collectLatest { live ->
                 while (live) {
                     refreshNow()
@@ -307,8 +310,10 @@ class BotsViewModel(
         }
     }
 
-    fun setVisible(shown: Boolean) {
-        visible.value = shown
+    /** Whether the sidebar is on screen, and whether it's [onHub] there. */
+    fun setVisible(shown: Boolean, onHub: Boolean = false) {
+        visible.value = shown && !onHub
+        tabsVisible.value = shown
     }
 
     fun setDesktopRoomOpen(open: Boolean) {
@@ -824,7 +829,6 @@ class BotsViewModel(
         const val POLL_MS = 30_000L
         const val EVENT_DEBOUNCE_MS = 400L
         const val UNREAD_HISTORY_PAGE_LIMIT = 5
-        const val ROUTINES_EVERY_MS = 60_000L
 
         /** Brief gaps (a screen rotating) keep the inbox collected; collecting it asks the gateway for live statuses. */
         const val STOP_AFTER_MS = 5_000L
