@@ -47,6 +47,9 @@ class SessionWatcherTest {
 
     /** What the fake gateway lists as live, and what `session.activate` hands back as open requests. */
     private val live = MutableStateFlow(listOf<Row>())
+
+    /** The same for the profile `bot`, which only a gateway on its session authority lists apart. */
+    private val botLive = MutableStateFlow(listOf<Row>())
     private var openRequests = "[]"
 
     /** Whether `session.activate` says the turn runs, and how long it takes to answer. */
@@ -58,7 +61,13 @@ class SessionWatcherTest {
     private val sockets get() = gateway.sockets
     private fun sentMethods(method: String) = gateway.sent(method)
 
-    private class Setup(val connection: GatewayConnection, val host: ChatHost, val tracker: AttentionTracker, val watcher: SessionWatcher)
+    private class Setup(
+        val connection: GatewayConnection,
+        val host: ChatHost,
+        val active: ActiveSessions,
+        val tracker: AttentionTracker,
+        val watcher: SessionWatcher,
+    )
 
     /**
      * A gateway on its session [authority] has no `session.activate` (-32601, as gateway/session_controls.py answers
@@ -73,7 +82,7 @@ class SessionWatcherTest {
                 val sid = call.param("session_id").orEmpty()
                 val attach = if (authority) "session.resume" else "session.activate"
                 when {
-                    call.method == "session.active_list" -> live.value.joinToString(",", """{"sessions":[""", "]}") {
+                    call.method == "session.active_list" -> (if (call.param("profile") == "bot") botLive else live).value.joinToString(",", """{"sessions":[""", "]}") {
                         val source = it.source?.let { s -> ""","source":"$s"""" }.orEmpty()
                         """{"id":"${it.runtime}","session_key":"${it.key}","status":"${it.status}","title":"${it.title}"$source}"""
                     }
@@ -101,7 +110,7 @@ class SessionWatcherTest {
         val tracker = AttentionTracker(connection, host, active, scope, clock)
         // Following, as out of sight with notifications on.
         val watcher = SessionWatcher(connection, host, active, tracker, scope, maxWatched, clock).also { it.follow(true) }
-        return Setup(connection, host, tracker, watcher)
+        return Setup(connection, host, active, tracker, watcher)
     }
 
     private fun approval(id: String, runtimeId: String) =
@@ -118,6 +127,25 @@ class SessionWatcherTest {
         assertEquals("rt-a", activate["session_id"]?.jsonPrimitive?.contentOrNull)
         assertEquals("true", activate["omit_messages"]?.jsonPrimitive?.contentOrNull)
         assertTrue(sentMethods("session.resume").isEmpty())
+    }
+
+    @Test
+    fun aShortTurnInAnotherProfileIsAttachedDuringARunOfChanges() = runTest {
+        val setup = setup(authority = true)
+        // In sight with alerts for other chats on: followed, while no chat of this profile is on screen.
+        setup.active.watchProfiles(this, setOf("bot"), onScreen = false)
+        advanceTimeBy(20_000)
+        val end = async { setup.watcher.turnEnds.first() }
+        repeat(2) {
+            sockets.last().push(event("sessions.changed"))
+            advanceTimeBy(2_000)
+        }
+        botLive.value = listOf(Row("b", "working"))
+        sockets.last().push(event("sessions.changed"))
+        advanceTimeBy(1_000)
+        assertEquals(setOf("b"), setup.watcher.chats.value.keys)
+        sockets.last().push(event("message.complete", "rt-b", """{"text":"Done.","status":"complete"}"""))
+        assertEquals("Done.", end.await().text)
     }
 
     @Test

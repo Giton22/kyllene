@@ -410,8 +410,11 @@ class SessionsViewModel(
         .flatMapLatest { scope -> scope?.let { (url, profile) -> drafts.chatsWithDrafts(url, profile) } ?: flowOf(emptySet()) }
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptySet())
 
-    /** What moved on the gateway since the list was last asked for; null when nothing did. */
+    /** What moved on the gateway and no read of the list has been asked for since; null when nothing did. */
     private val listChange = MutableStateFlow<ChatsChange?>(null)
+
+    /** The changes the read under way covers. They are done with only once it brings the rows ([load]). */
+    private var beingRead: ChatsChange? = null
 
     init {
         observeServerChanges()
@@ -539,6 +542,9 @@ class SessionsViewModel(
         val newGateway = this.gateway != gateway
         this.gateway = gateway
         this.profile = profile
+        // The last list's changes; this one is read now.
+        listChange.value = null
+        beingRead = null
         bound.value = gateway.gatewayUrl to profile
         threadsRepo.bind(gateway.gatewayUrl, profile)
         // The order and switches picked stay across a gateway or profile; the source and model filters were of the
@@ -589,12 +595,13 @@ class SessionsViewModel(
         // A read on its way that no change came after brings the same rows; over again, they'd only come later.
         // Not for the archive: asking for it is also what has the recent chats read alongside.
         val reading = loadJob?.isActive == true && !_state.value.loadingMore && _state.value.filter == SessionListFilter.Recent
-        if (reading && listChange.value == null && connection.state.value is ConnectionState.Connected) return
+        if (reading && listChange.value == null && connection.state.value is ConnectionState.Connected) {
+            // Should it be lost, the rows asked for here are still to be read.
+            beingRead = beingRead ?: ChatsChange.Unnamed
+            return
+        }
         reloadUnlessBulk()
     }
-
-    /** The last read of the list got no answer from the gateway. */
-    private var listUnreachable = false
 
     /** The rows may be behind the gateway: a change waits to be read, or a read is still on its way. */
     internal val listBehind: Boolean get() = listChange.value != null || loadJob?.isActive == true
@@ -603,7 +610,9 @@ class SessionsViewModel(
      * Reads the list again for each change on the gateway, at most every [LIST_OPEN_EVERY_MS] while it shows and
      * [LIST_CLOSED_EVERY_MS] while it doesn't: a working agent reports one every 2 s, and each read is a whole page.
      * One that comes while the list is being read waits for that read instead of starting it over, or on a slow link
-     * the rows would never arrive. Out of sight ([GatewayConnection.idle]) nothing is read until the user is back.
+     * the rows would never arrive. A read that fails leaves its changes to be read again, whoever asked for it (the
+     * list opening, the user coming back). Out of sight ([GatewayConnection.idle]) nothing is read until the user is
+     * back. Starts afresh for each list bound, so one doesn't wait out the pace of the last.
      */
     private suspend fun followListChanges() {
         while (true) {
@@ -612,23 +621,24 @@ class SessionsViewModel(
             connection.idle.first { !it }
             loadJob?.join()
             // None left: the read just waited for was asked after the change.
-            val change = listChange.getAndUpdate { null } ?: continue
-            if (!mayBeListed(change)) continue
+            val change = listChange.value ?: continue
+            if (!mayBeListed(change)) {
+                listChange.compareAndSet(change, null)
+                continue
+            }
             reloadUnlessBulk()
             loadJob?.join()
-            // Lost on the way: the change is still to be read. With the link gone too, the reconnect reads it.
-            if (listUnreachable && connection.state.value is ConnectionState.Connected) listChange.update { change + it }
+            // Lost with the link gone too: nothing to ask until it is back.
+            if (listChange.value != null) connection.state.first { it is ConnectionState.Connected }
             delay(LIST_OPEN_EVERY_MS)
             withTimeoutOrNull(LIST_CLOSED_EVERY_MS - LIST_OPEN_EVERY_MS) { visible.first { it } }
         }
     }
 
     private suspend fun mayBeListed(change: ChatsChange): Boolean {
-        val listed = profile
         val socket = connection.state.value as? ConnectionState.Connected
-        val launch = if (listed == null && change.names != null && socket != null) launchProfile?.on(socket) else null
-        // Another profile's list taken up meanwhile has been read since.
-        return profile == listed && change.mayBeOf(listed, launch)
+        val launch = if (profile == null && change.names != null && socket != null) launchProfile?.on(socket) else null
+        return change.mayBeOf(profile, launch)
     }
 
     /**
@@ -1488,7 +1498,8 @@ class SessionsViewModel(
         val filter = _state.value.filter
         // This may cancel a page fetch mid-flight, which would otherwise leave its spinner up for good.
         loadJob?.cancel()
-        listChange.value = null
+        // Those of a read cut short here are this one's too.
+        beingRead = listChange.getAndUpdate { null }?.plus(beingRead) ?: beingRead
         _state.update { (if (refresh) it.copy(refreshing = true) else it.copy(loading = it.sessions.isEmpty())).copy(loadingMore = false) }
         // Pull to refresh asks at once; a change from the gateway waits its turn.
         if (filter == SessionListFilter.Recent) loadProjects(force = forceProjects)
@@ -1512,13 +1523,15 @@ class SessionsViewModel(
             // Ask for as many rows as have been paged through, so a background refetch doesn't truncate the list.
             val limit = _state.value.nextOffset.coerceIn(SessionsApi.PAGE_SIZE, 100)
             val result = api.list(url, limit = limit, filter = filter, profile = profile)
-            listUnreachable = result is ApiResult.Unavailable
+            // No answer to go by: what this read was for is still to be read.
+            if (result is ApiResult.Unavailable || result is ApiResult.RateLimited) beingRead?.let { lost -> listChange.update { lost + it } }
+            beingRead = null
             val rows = (result as? ApiResult.Success)?.value?.sessions?.filter(filter::shows)
             if (rows != null) cache?.saveList(url, profile, filter, rows)
             if (result is ApiResult.Success && filter == SessionListFilter.Recent) {
                 threadsRepo.noteRows(url, profile, result.value.sessions)
                 // Threads come over the socket; another device may have changed them.
-                if (connection.state.value is ConnectionState.Connected) viewModelScope.launch { threadsRepo.refresh(force = refresh, shown = visible.value) }
+                if (connection.state.value is ConnectionState.Connected) viewModelScope.launch { threadsRepo.refresh(force = refresh) }
             }
             _state.update { state ->
                 if (state.filter != filter) return@update state
@@ -1555,7 +1568,7 @@ class SessionsViewModel(
                 listChange.update { ChatsChange.of(event) + it }
             }
         }
-        viewModelScope.launch { followListChanges() }
+        viewModelScope.launch { bound.collectLatest { if (it != null) followListChanges() } }
         // Projects come over the socket, which may connect after the list (REST) has loaded.
         viewModelScope.launch {
             connection.state.map { it is ConnectionState.Connected }.distinctUntilChanged().filter { it }.collect {
@@ -1572,7 +1585,8 @@ class SessionsViewModel(
                 if (!connected) _listReads.tryEmit(ListRead.Stale)
                 // Whatever happened meanwhile sent no event here. Out of sight it waits for the user.
                 if (connected && !wasConnected) {
-                    if (connection.idle.value) listChange.value = ChatsChange.Unnamed else reloadUnlessBulk()
+                    listChange.value = ChatsChange.Unnamed
+                    if (!connection.idle.value) reloadUnlessBulk()
                 }
                 wasConnected = connected
             }

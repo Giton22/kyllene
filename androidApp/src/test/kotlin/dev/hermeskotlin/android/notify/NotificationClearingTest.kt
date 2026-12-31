@@ -21,6 +21,7 @@ import dev.hermeskotlin.core.connection.ConnectionState
 import dev.hermeskotlin.core.connection.GatewayConnection
 import dev.hermeskotlin.core.gateway.GatewayRepository
 import dev.hermeskotlin.core.gateway.GatewayUrl
+import dev.hermeskotlin.core.gateway.SavedGateway
 import dev.hermeskotlin.core.inbox.InboxNotices
 import dev.hermeskotlin.core.network.createHttpClient
 import dev.hermeskotlin.core.phone.CallReason
@@ -43,11 +44,13 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -56,6 +59,8 @@ import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
@@ -129,6 +134,8 @@ class NotificationClearingTest {
     private suspend fun TestScope.harness(
         connect: Boolean = false,
         immediateNotifiers: Boolean = false,
+        /** The stored messages of the chat `bot-chat`, as JSON. */
+        botHistory: () -> String = { "[]" },
         handler: (String, JsonObject?) -> String = { _, _ -> "{}" },
     ): Harness {
         val dispatcher = StandardTestDispatcher(testScheduler)
@@ -139,6 +146,8 @@ class NotificationClearingTest {
                 when {
                     path == "/api/auth/ws-ticket" ->
                         respond("""{"ticket":"T","ttl_seconds":30}""", HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
+                    path == "/api/sessions/bot-chat/messages" ->
+                        respond("""{"session_id":"bot-chat","messages":${botHistory()}}""", HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
                     else ->
                         respond("""{"messages":[]}""", HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
                 }
@@ -162,7 +171,7 @@ class NotificationClearingTest {
         val active = ActiveSessions(connection, backgroundScope, clock = clock)
         val attention = AttentionTracker(connection, host, active, backgroundScope, clock = clock)
         val watcher = SessionWatcher(connection, host, active, attention, backgroundScope, clock = clock)
-        val bots = BotNotifier(app, BotsApi(connection), connection, visibility, host, sessions, GatewayRepository(InMemoryKeyValueStore()), settings, notifications, NoOpWear)
+        val bots = BotNotifier(app, BotsApi(connection), connection, visibility, host, sessions, GatewayRepository(InMemoryKeyValueStore()).apply { save(SavedGateway(gatewayUrl.value)) }, settings, notifications, NoOpWear)
         val rooms = RoomNotifier(RoomsApi(connection), connection, visibility, settings, notifications, bots, scope = backgroundScope)
         val liveUpdates = LiveUpdateNotifier(settings, connection, attention, visibility, notifications, bots)
         val notifierScope = if (immediateNotifiers) CoroutineScope(backgroundScope.coroutineContext + UnconfinedTestDispatcher(testScheduler)) else backgroundScope
@@ -585,46 +594,119 @@ class NotificationClearingTest {
         runCurrent()
     }
 
+    /** Pushes `sessions.changed`, as a gateway with a working agent does. */
+    private fun Harness.change() =
+        transport.push("""{"jsonrpc":"2.0","method":"event","params":{"type":"sessions.changed","payload":{}}}""")
+
+    /**
+     * A turn of 4 s in another chat while an agent keeps changing the lists, out of sight and followed. Its end
+     * reaches this phone only if the chat was attached while it ran.
+     */
     @Test
-    fun aRunOfChangesChecksTheBotsAtASteadyPace() = runWithMain {
-        var reads = 0
+    fun aShortTurnInAnotherChatStillNotifiesDuringARunOfChanges() = runWithMain {
+        var running = false
+        var attached = false
         val h = harness(connect = true) { method, _ ->
-            if (method != "profiles.list") "{}" else {
-                reads++
-                """{"profiles":[{"name":"helper","canonical_session":{"id":"bot-chat","message_count":2,"preview":"Old"}}],"bot_mode_protocol":true}"""
+            when (method) {
+                "session.active_list" ->
+                    if (running) """{"sessions":[{"id":"rt-b","session_key":"b","title":"Other","status":"working"}]}""" else """{"sessions":[]}"""
+                "session.activate" -> """{"session_id":"rt-b","running":true}""".also { attached = true }
+                else -> "{}"
             }
         }
-        val controller = Robolectric.buildActivity(Activity::class.java).create().start()
-        h.bots.start()
-        advanceTimeBy(20_000)
-        // A working agent changes its chat every 2 s, for a minute.
-        suspend fun aMinuteOfChanges() = repeat(30) {
-            h.transport.push("""{"jsonrpc":"2.0","method":"event","params":{"type":"sessions.changed","payload":{}}}""")
+        h.connection.setIdle(true)
+        advanceTimeBy(21_000)
+        h.change()
+        advanceTimeBy(2_000)
+        running = true
+        repeat(2) {
+            h.change()
             advanceTimeBy(2_000)
         }
-
-        // In sight with notifications for other chats off, nothing would be told.
-        reads = 0
-        aMinuteOfChanges()
-        assertTrue("$reads checks in a minute in sight", reads in 5..7)
-
-        // Stock is taken as another chat opens: a reply just read in the one before it is not new later.
-        advanceTimeBy(20_000)
-        val changed = """{"jsonrpc":"2.0","method":"event","params":{"type":"sessions.changed","payload":{}}}"""
-        h.transport.push(changed)
-        advanceTimeBy(2_000)
-        reads = 0
-        h.transport.push(changed)
+        running = false
+        if (attached) h.transport.push("""{"jsonrpc":"2.0","method":"event","params":{"type":"message.complete","session_id":"rt-b","payload":{"text":"Done.","status":"complete"}}}""")
+        h.change()
         advanceTimeBy(1_000)
-        assertEquals(0, reads)
-        h.host.open(gatewayUrl, "other-chat", "Other")
-        advanceTimeBy(1_600)
-        assertEquals(1, reads)
+        assertTrue("active keys: ${activeKeys()}", ("b" to ChatNotifications.REPLY_ID) in activeKeys())
+    }
 
+    private var botSays = "Nothing yet"
+    private var botMessages = 2
+
+    private fun botReplies(text: String) {
+        botSays = text
+        botMessages += 2
+    }
+
+    private suspend fun TestScope.withBot(): Harness {
+        val h = harness(
+            connect = true,
+            botHistory = { """[{"id":1,"role":"user","content":"Begin"},{"id":2,"role":"assistant","content":"$botSays"}]""" },
+        ) { method, _ ->
+            when (method) {
+                "profiles.list" -> """{"profiles":[{"name":"helper","canonical_session":{"id":"bot-chat","message_count":$botMessages,"preview":"$botSays"}}],"bot_mode_protocol":true}"""
+                "session.resume" -> """{"session_id":"rt-bot","running":false}"""
+                else -> "{}"
+            }
+        }
+        h.bots.start()
+        advanceTimeBy(5_000)
+        // The first check publishes the shortcuts on a real thread, which the test clock doesn't wait for.
+        val checking = BotNotifier::class.java.getDeclaredField("lock").apply { isAccessible = true }.get(h.bots) as Mutex
+        withContext(Dispatchers.Default) { withTimeout(10_000) { while (checking.isLocked) { delay(10); testScheduler.runCurrent() } } }
+        assertEquals("Nothing yet", h.bots.botWithChat("bot-chat")?.canonicalSession?.preview)
+        return h
+    }
+
+    private fun botStack(): List<String> = manager.activeNotifications.firstOrNull { it.tag == "helper" && it.id == ChatNotifications.BOT_ID }
+        ?.let { NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(it.notification) }
+        ?.messages?.map { it.text.toString() }.orEmpty()
+
+    @Test
+    fun eachReplyABotGivesOutOfSightIsInItsNotification() = runWithMain {
+        val h = withBot()
+        for (text in listOf("First", "Second", "Third")) {
+            botReplies(text)
+            h.change()
+            advanceTimeBy(2_000)
+        }
+        assertEquals(listOf("First", "Second", "Third"), botStack())
+    }
+
+    @Test
+    fun aBotsReplyFromOutOfSightNotifiesThoughTheUserComesBackToAnotherChat() = runWithMain {
+        val h = withBot()
+        h.change()
+        advanceTimeBy(2_000)
+        botReplies("First")
+        h.change()
+        advanceTimeBy(3_000)
+        val controller = Robolectric.buildActivity(Activity::class.java).create().start()
+        h.visibility.setConversation(VisibleConversation.Chat(setOf("other-chat")))
+        advanceTimeBy(12_000)
+        assertEquals(listOf("First"), botStack())
         controller.stop()
-        advanceTimeBy(20_000)
-        reads = 0
-        aMinuteOfChanges()
-        assertTrue("$reads checks in a minute out of sight", reads in 8..11)
+    }
+
+    @Test
+    fun aBotsReplyReadInItsChatDoesNotNotifyOnceTheUserLeavesIt() = runWithMain {
+        val h = withBot()
+        val controller = Robolectric.buildActivity(Activity::class.java).create().start()
+        h.settings.update { it.copy(notifyOtherChatsInApp = true) }
+        h.host.open(gatewayUrl, "bot-chat", "Helper", "helper")
+        h.visibility.setConversation(VisibleConversation.Chat(setOf("bot-chat"), "helper"))
+        advanceTimeBy(2_000)
+        h.change()
+        advanceTimeBy(2_000)
+        botReplies("First")
+        h.change()
+        advanceTimeBy(3_000)
+        h.host.open(gatewayUrl, "other-chat", "Other")
+        h.visibility.setConversation(VisibleConversation.Chat(setOf("other-chat")))
+        advanceTimeBy(700)
+        controller.stop()
+        advanceTimeBy(15_000)
+        assertEquals("First", h.bots.botWithChat("bot-chat")?.canonicalSession?.preview)
+        assertEquals(emptyList<String>(), botStack())
     }
 }

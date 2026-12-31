@@ -436,21 +436,112 @@ class ActiveSessionsTest {
     }
 
     @Test
-    fun aRunOfChangesAsksAtASteadyPace() = runTest {
+    fun aShortTurnDuringARunOfChangesIsListedWhileItRuns() = runTest {
         val gateway = authority()
         val active = follow(gateway)
         active.watchProfiles(this, setOf("work"))
         advanceTimeBy(1_000)
-        val before = gateway.count(null)
-        // A working agent changes its chat every 2 s, for a minute.
-        repeat(30) {
+        // Another chat works all along and changes every 2 s; this one starts and ends between two polls.
+        repeat(2) {
             gateway.changed()
             advanceTimeBy(2_000)
         }
-        val asked = gateway.count(null) - before
-        assertTrue(asked in 10..13, "asked $asked times in a minute")
-        val gaps = gateway.asks.filter { it.first == null }.map { it.second }.zipWithNext { a, b -> b - a }.drop(1)
-        assertTrue(gaps.all { it <= 6_000 }, "the marks fell behind: $gaps")
+        gateway.answers["work"] = """{"sessions":[${row("short", "working")}]}"""
+        gateway.changed()
+        advanceTimeBy(600)
+        assertEquals(LiveStatus.Working, active.live.value.statuses["short"])
+        gateway.answers["work"] = """{"sessions":[]}"""
+        advanceTimeBy(1_400)
+        gateway.changed()
+        advanceTimeBy(600)
+        assertEquals(null, active.live.value.statuses["short"])
+    }
+
+    @Test
+    fun aChangeInAProfileOffScreenWaitsUnlessItsTurnsAreCaught() = runTest {
+        val gateway = authority()
+        val active = follow(gateway)
+        active.watchProfiles(this, setOf("bot"), onScreen = false)
+        suspend fun asksInAMinuteOfChanges(): Int {
+            advanceTimeBy(20_000)
+            val before = gateway.count("bot")
+            repeat(30) {
+                gateway.changed()
+                advanceTimeBy(2_000)
+            }
+            return gateway.count("bot") - before
+        }
+        assertTrue(asksInAMinuteOfChanges() in 5..7)
+
+        active.catchTurns(this, true)
+        assertEquals(30, asksInAMinuteOfChanges())
+        active.catchTurns(this, false)
+        assertTrue(asksInAMinuteOfChanges() in 5..7)
+
+        // Out of sight the answers are for notifications.
+        active.inBackground = true
+        assertEquals(30, asksInAMinuteOfChanges())
+    }
+
+    @Test
+    fun catchingTurnsAsksAboutAChangeThatStillWaits() = runTest {
+        val gateway = authority()
+        val active = follow(gateway)
+        active.watchProfiles(this, setOf("bot"), onScreen = false)
+        advanceTimeBy(20_000)
+        gateway.changed("bot")
+        advanceTimeBy(2_000)
+        gateway.answers["bot"] = """{"sessions":[${row("bot-1", "working")}]}"""
+        gateway.changed("bot")
+        advanceTimeBy(1_000)
+        assertEquals(null, active.live.value.statuses["bot-1"])
+        active.catchTurns(this, true)
+        advanceTimeBy(100)
+        assertEquals(LiveStatus.Working, active.live.value.statuses["bot-1"])
+    }
+
+    @Test
+    fun aChangeWhoseAskingGotNoAnswerIsAskedAboutAgain() = runTest {
+        val gateway = authority()
+        val active = follow(gateway)
+        active.watchProfiles(this, setOf("bot"), onScreen = false)
+        // Out of sight, where a change is asked about at once.
+        active.inBackground = true
+        advanceTimeBy(20_000)
+        gateway.answers["bot"] = "error:5000:busy"
+        gateway.changed("bot")
+        advanceTimeBy(1_000)
+        val before = gateway.count("bot")
+        gateway.answers["bot"] = """{"sessions":[${row("bot-1", "waiting")}]}"""
+        // Not at once, over and over, and well before the 30 s poll.
+        advanceTimeBy(5_000)
+        assertEquals(before, gateway.count("bot"))
+        advanceTimeBy(5_000)
+        assertEquals(LiveStatus.Waiting, active.live.value.statuses["bot-1"])
+
+        // A profile that keeps failing is back to its slow poll after that one more time.
+        gateway.answers["bot"] = """{"sessions":[]}"""
+        gateway.changed("bot")
+        advanceTimeBy(20_000)
+        gateway.answers["bot"] = "error:5000:busy"
+        gateway.changed("bot")
+        advanceTimeBy(15_000)
+        val failed = gateway.count("bot")
+        advanceTimeBy(14_000)
+        assertEquals(failed, gateway.count("bot"))
+    }
+
+    @Test
+    fun aProfileNoLongerAskedForTakesItsRowsAlongAtOnce() = runTest {
+        val gateway = authority()
+        gateway.answers["work"] = """{"sessions":[${row("a", "waiting")}]}"""
+        val active = follow(gateway)
+        active.watchProfiles(this, setOf("work"))
+        advanceTimeBy(1_000)
+        assertEquals(LiveStatus.Waiting, active.live.value.statuses["a"])
+        active.unwatchProfiles(this)
+        runCurrent()
+        assertTrue(active.live.value.rows.isEmpty())
     }
 
     @Test

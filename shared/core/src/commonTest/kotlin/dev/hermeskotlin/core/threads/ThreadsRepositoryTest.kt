@@ -13,6 +13,10 @@ import io.ktor.client.engine.mock.toByteArray
 import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
@@ -24,6 +28,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class ThreadsRepositoryTest {
 
     /** Everything sent, in order: `PATCH <id> <body>` for a REST change, the method name for a socket call. */
@@ -96,26 +101,38 @@ class ThreadsRepositoryTest {
     }
 
     @Test
-    fun theThreadsAreReadAgainOnlyWhileTheyShowAndNotAtEachListRead() = runTest {
-        var now = 1_000_000L
-        val repo = repository(backgroundScope, clock = { now })
+    fun listReadsReadTheThreadsAtASteadyPaceAndTheLastOneIsNotSkipped() = runTest {
+        val repo = repository(backgroundScope, clock = { 1_000_000 + testScheduler.currentTime })
         fun reads() = sent.count { it == "profiles.list" }
-        // The open chat needs them too, so the first read doesn't wait for the list to open.
-        repo.refresh(shown = false)
+        repo.refresh()
         assertEquals(1, reads())
-        assertEquals(listOf("Misc", "Work"), repo.threads.value.map { it.name })
 
-        now += 60_000
-        repo.refresh(shown = false)
+        // The list is read every 5 s for a while; another device makes a thread just before the last time.
+        repeat(5) {
+            advanceTimeBy(5_000)
+            backgroundScope.launch { repo.refresh() }
+        }
+        stored = """{"threads":[{"id":"t3","name":"New","sessionId":"s3"}]}"""
+        runCurrent()
         assertEquals(1, reads())
-        repo.refresh(shown = true)
+        advanceTimeBy(5_001)
         assertEquals(2, reads())
-        now += 20_000
-        repo.refresh(shown = true)
+        assertEquals(listOf("New"), repo.threads.value.map { it.name })
+        advanceTimeBy(60_000)
         assertEquals(2, reads())
-        now += 10_000
-        repo.refresh(shown = true)
-        assertEquals(3, reads())
+    }
+
+    @Test
+    fun aProfileTakenUpAgainReadsItsThreadsAtOnce() = runTest {
+        val repo = repository(backgroundScope, clock = { 1_000_000 + testScheduler.currentTime })
+        repo.refresh()
+        backgroundScope.launch { repo.refresh() }
+        advanceTimeBy(1_000)
+        repo.bind(URL, null)
+        repo.bind(URL, "work")
+        assertTrue(repo.threads.value.isEmpty())
+        repo.refresh()
+        assertEquals(listOf("Misc", "Work"), repo.threads.value.map { it.name })
     }
 
     @Test

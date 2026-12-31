@@ -117,16 +117,18 @@ data class LiveSessions(
 /**
  * The status of every live session on the gateway, turns started on other clients included: the list's
  * Running and Needs-attention marks for chats this phone never opened. No event announces a change, so it
- * asks `session.active_list` on each connection, again shortly after an event that may mean a change (at most
- * every [changePollMs] while those keep coming), and every [pollMs] while something collects [live]
- * ([backgroundPollMs] while [inBackground]). It stops asking when nothing does.
+ * asks `session.active_list` on each connection, again shortly after an event that may mean a change, and every
+ * [pollMs] while something collects [live] ([backgroundPollMs] while [inBackground]). It stops asking when
+ * nothing does.
  *
  * Legacy gateways answer for every profile in one call. On a session-authority gateway, `session.active_list`
  * is scoped to one profile authority, so this asks for the launch profile, the picked profile in [profiles],
  * and any extra profiles registered through [watchProfiles] (bots, open chats in another profile), merging
- * the rows by stored session id. Each profile is asked at its own pace: one whose chats aren't on screen and
- * have no turn going only every [backgroundPollMs], or after a change. Empty while disconnected, so nothing
- * old shows as live.
+ * the rows by stored session id. A change is asked about at once, in each profile it may be in: a short turn is
+ * over by the next poll, and with it the only chance to attach to it for its reply. Only a profile whose chats
+ * aren't on screen and have no turn going waits, up to [pollMs] after the last change ([backgroundPollMs]
+ * without one), unless something [catchTurns] or Herald is [inBackground], where the answers are for
+ * notifications. Empty while disconnected, so nothing old shows as live.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class ActiveSessions(
@@ -140,7 +142,6 @@ class ActiveSessions(
     private val idlePollMs: Long = 120_000,
     /** Tells which name the launch profile goes by, so it isn't asked for twice; null asks for both. */
     private val launchProfile: LaunchProfile? = null,
-    private val changePollMs: Long = 5_000,
 ) {
     /** Herald is out of sight: nobody reads the list, only notifications need the statuses, so ask less often. */
     @Volatile
@@ -176,6 +177,14 @@ class ActiveSessions(
         watchedProfiles.update { it - owner }
     }
 
+    /** Who acts on each turn as it is listed, in any profile. */
+    private val turnCatchers = MutableStateFlow<Set<Any>>(emptySet())
+
+    /** While [on], no profile waits after a change: [owner] needs to see even a short turn while it runs. */
+    fun catchTurns(owner: Any, on: Boolean) {
+        turnCatchers.update { if (on) it + owner else it - owner }
+    }
+
     val live: StateFlow<LiveSessions> = connection.state
         .distinctUntilChangedBy { (it as? ConnectionState.Connected)?.client }
         .flatMapLatest { state -> (state as? ConnectionState.Connected)?.let(::poll) ?: flowOf(LiveSessions()) }
@@ -184,7 +193,8 @@ class ActiveSessions(
     /**
      * What one profile last answered and how long ago (ms since the answer, counted by the waits themselves).
      * [refused]: the gateway doesn't serve it, so asking again soon only gets the same refusal. [changed]: an event
-     * since may have been about it; [sinceChange] is how long ago it was last asked for one.
+     * since may have been about it; [sinceChange] is how long ago it was last asked for one. [unanswered]: that
+     * asking got no answer, so the change is still to be asked about, a while later.
      */
     private class Asked(
         var rows: Map<String, LiveSession>? = null,
@@ -193,6 +203,7 @@ class ActiveSessions(
         var age: Long = 0,
         var changed: Boolean = false,
         var sinceChange: Long = NEVER,
+        var unanswered: Boolean = false,
     ) {
         val hasTurn: Boolean get() = rows?.values?.any { it.status != LiveStatus.Idle } == true
     }
@@ -226,6 +237,9 @@ class ActiveSessions(
             connection.idle.drop(1).collect { idle -> if (idle) repaced.trySend(Unit) else returns.trySend(Unit) }
         }
         if (client.sessionAuthority) {
+            launch(start = CoroutineStart.UNDISPATCHED) {
+                turnCatchers.map { it.isNotEmpty() }.distinctUntilChanged().drop(1).collect { repaced.trySend(Unit) }
+            }
             profiles?.let { store ->
                 launch(start = CoroutineStart.UNDISPATCHED) {
                     store.changes.collect { if (it == gateway) repaced.trySend(Unit) }
@@ -238,9 +252,11 @@ class ActiveSessions(
         // Everything is asked for right now; a return from before that has nothing to add.
         returns.tryReceive()
         val asked = mutableMapOf<String?, Asked>()
+        var askedAt = 0L
         while (true) {
             val scopes = scopes(client, gateway, launchName.value)
-            asked.keys.retainAll(scopes.all)
+            // A profile no longer asked for takes its rows along at once: another one's chat can have the same id.
+            if (asked.keys.retainAll(scopes.all) && askedAt > 0) send(merge(client, scopes, asked, askedAt, launchName.value))
             if (launchProfile != null && scopes.all.size > 1 && launchName.value == null && findingLaunch?.isActive != true) {
                 findingLaunch = launch {
                     launchName.value = launchProfile.on(socket)
@@ -250,8 +266,11 @@ class ActiveSessions(
             }
             val due = scopes.all.filter { scope -> asked[scope]?.let { waitFor(it, scope in scopes.onScreen) <= 0 } ?: true }
             if (due.isNotEmpty()) {
-                val askedAt = clock()
-                if (ask(client, due, asked, alone = scopes.all.size == 1)) send(merge(client, scopes, asked, askedAt, launchName.value))
+                val now = clock()
+                if (ask(client, due, asked, alone = scopes.all.size == 1)) {
+                    askedAt = now
+                    send(merge(client, scopes, asked, askedAt, launchName.value))
+                }
             }
             val wait = scopes.all.minOf { scope -> asked[scope]?.let { waitFor(it, scope in scopes.onScreen) } ?: 0 }.coerceAtLeast(0)
             val waitingSince = clock()
@@ -269,7 +288,12 @@ class ActiveSessions(
                 waited += settleMs
                 var change = wake.change
                 while (true) change += changes.tryReceive().getOrNull() ?: break
-                asked.forEach { (scope, last) -> if (change.mayBeOf(scope, launchName.value)) last.changed = true }
+                asked.forEach { (scope, last) ->
+                    if (change.mayBeOf(scope, launchName.value)) {
+                        last.changed = true
+                        last.unanswered = false
+                    }
+                }
             }
             for (last in asked.values) {
                 last.age += waited
@@ -295,16 +319,16 @@ class ActiveSessions(
 
     /** How long until the profile that answered [last] is asked again; none left when it is due. */
     private fun waitFor(last: Asked, onScreen: Boolean): Long {
-        val idle = connection.idle.value
         val current = onScreen || last.hasTurn
         val every = when {
-            last.refused || idle -> idlePollMs
+            last.refused || connection.idle.value -> idlePollMs
             inBackground || !current -> backgroundPollMs
             else -> pollMs
         }
         val timed = every - last.age
         if (!last.changed || last.refused) return timed
-        return minOf(timed, (if (current && !idle && !inBackground) changePollMs else pollMs) - last.sinceChange)
+        val atOnce = current || inBackground || turnCatchers.value.isNotEmpty()
+        return if (atOnce && !last.unanswered) 0 else minOf(timed, pollMs - last.sinceChange)
     }
 
     /** Asks for the profiles [due] at once and notes each answer in [asked]; whether there is anything new to tell. */
@@ -313,7 +337,6 @@ class ActiveSessions(
         due.forEach { scope ->
             val last = asked.getOrPut(scope) { Asked() }
             if (last.changed) last.sinceChange = 0
-            last.changed = false
         }
         val known = asked.values.any { it.askedAtMillis > 0 }
         val answers = coroutineScope { due.map { scope -> async { scope to answer(client, scope, alone) } }.awaitAll() }
@@ -322,7 +345,14 @@ class ActiveSessions(
             val last = asked.getValue(scope)
             last.age = 0
             // A timeout, a dropped reply or a profile not ready yet: the last answer stands, with its old time.
-            if (answer == null) continue
+            if (answer == null) {
+                // Its change is asked about once more; after that, the next poll or change has to do.
+                last.changed = last.changed && !last.unanswered
+                last.unanswered = last.changed
+                continue
+            }
+            last.changed = false
+            last.unanswered = false
             last.rows = answer.rows
             last.askedAtMillis = answer.askedAtMillis
             last.refused = answer.refused

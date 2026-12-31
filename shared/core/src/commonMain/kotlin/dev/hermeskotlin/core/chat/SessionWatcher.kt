@@ -113,6 +113,7 @@ class SessionWatcher(
      */
     fun follow(on: Boolean) {
         following.value = on
+        active.catchTurns(this, on)
     }
 
     init {
