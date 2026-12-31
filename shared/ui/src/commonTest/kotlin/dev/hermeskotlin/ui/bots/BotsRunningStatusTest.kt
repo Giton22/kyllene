@@ -88,12 +88,21 @@ class BotsRunningStatusTest {
             val reply = when (method) {
                 "profiles.list" -> rosterJson
                 "session.active_list" -> activeListReply(params["profile"]?.jsonPrimitive?.contentOrNull)
+                "session.resume" -> resumeReply(params["session_id"]?.jsonPrimitive?.contentOrNull)
                 "session.list" -> """{"sessions":[]}"""
                 else -> "{}"
             }
             scope.launch {
                 inbound.send("""{"jsonrpc":"2.0","id":$id,"result":$reply}""")
             }
+        }
+
+        private fun resumeReply(storedId: String?): String {
+            val id = storedId ?: "unknown"
+            val running = activeByProfile.values.flatten().any { (key, status) ->
+                key == id && (status == "working" || status == "waiting")
+            }
+            return """{"session_id":"rt-$id","running":$running}"""
         }
 
         private fun activeListReply(profile: String?): String {
@@ -113,6 +122,10 @@ class BotsRunningStatusTest {
             inbound.trySend("""{"jsonrpc":"2.0","method":"event","params":{"type":"$type"$session,"payload":$payload}}""")
         }
 
+        fun dropConnection() {
+            inbound.close()
+        }
+
         override suspend fun close(code: Short, reason: String) {
             inbound.close()
         }
@@ -121,7 +134,10 @@ class BotsRunningStatusTest {
     private data class Harness(
         val vm: BotsViewModel,
         val attention: AttentionTracker,
-        val socket: StatusGateway,
+        val host: ChatHost,
+        val connection: GatewayConnection,
+        val currentSocket: () -> StatusGateway,
+        val connectCount: () -> Int,
     )
 
     private suspend fun setup(
@@ -131,7 +147,8 @@ class BotsRunningStatusTest {
         scope: CoroutineScope,
     ): Harness {
         var nowMs = 1_000L
-        val socket = StatusGateway(scope, authority, rosterJson, activeByProfile)
+        var connects = 0
+        lateinit var latestSocket: StatusGateway
         val config = MockEngineConfig()
         config.dispatcher = dispatcher
         config.addHandler { request ->
@@ -144,11 +161,17 @@ class BotsRunningStatusTest {
         }
         val cookies = PersistentCookiesStorage(InMemoryKeyValueStore())
         val client = createHttpClient(MockEngine(config), cookies)
-        val connection = GatewayConnection(AuthApi(client, cookies), { _, _ -> socket }, scope)
+        val connection = GatewayConnection(
+            auth = AuthApi(client, cookies),
+            openSocket = { _, _ ->
+                connects++
+                StatusGateway(scope, authority, rosterJson, activeByProfile).also { latestSocket = it }
+            },
+            scope = scope,
+        )
         connection.start(gateway.gatewayUrl)
         (connection.state.first { it is ConnectionState.Connected } as ConnectionState.Connected).client.ready.await()
         val api = BotsApi(connection)
-        val host = ChatHost(connection, SessionsApi(client), scope)
         val active = ActiveSessions(
             connection = connection,
             scope = scope,
@@ -156,6 +179,7 @@ class BotsRunningStatusTest {
             settleMs = 50,
             clock = { nowMs += 100; nowMs },
         )
+        val host = ChatHost(connection, SessionsApi(client), scope, active = active)
         val attention = AttentionTracker(connection, host, active, scope, clock = { nowMs += 100; nowMs })
         val vm = BotsViewModel(
             api = api,
@@ -172,7 +196,7 @@ class BotsRunningStatusTest {
             attention = attention,
             active = active,
         )
-        return Harness(vm, attention, socket)
+        return Harness(vm, attention, host, connection, { latestSocket }, { connects })
     }
 
     private val twoBotRoster =
@@ -184,8 +208,7 @@ class BotsRunningStatusTest {
             "ops" to listOf("ops-bot" to "working"),
         )
         val harness = setup(authority, twoBotRoster, active, backgroundScope)
-        val runningHistory = mutableListOf<Set<String>>()
-        val collectJob = backgroundScope.launch { harness.vm.runningBots.collect { runningHistory += it } }
+        val collectJob = backgroundScope.launch { harness.vm.runningBots.collect {} }
 
         harness.vm.bind(gateway.gatewayUrl)
         harness.vm.setVisible(true)
@@ -224,28 +247,91 @@ class BotsRunningStatusTest {
         runCurrent()
         assertEquals(emptySet(), harness.vm.runningBots.value)
 
-        // Regular chat starts a turn: Bot Chat row must remain idle.
+        // Regular chat starts a turn: Bot Chat row must remain idle while regular chat stays tracked as running.
         harness.attention.watched("rt-work-regular", "work-regular", running = true, openRequests = emptyList(), profile = "work")
         active["work"] = listOf("work-regular" to "working")
-        harness.socket.emit("message.start", sessionId = "rt-work-regular")
+        harness.currentSocket().emit("message.start", sessionId = "rt-work-regular")
         advanceTimeBy(200)
         runCurrent()
         assertEquals(emptySet(), harness.vm.runningBots.value)
+        assertEquals(true, harness.attention.running.value["work-regular"])
 
         // Canonical Bot Chat starts a turn: Bot Chat row becomes active.
         harness.attention.watched("rt-work-bot", "work-bot", running = true, openRequests = emptyList(), profile = "work")
         active["work"] = listOf("work-regular" to "working", "work-bot" to "working")
-        harness.socket.emit("message.start", sessionId = "rt-work-bot")
+        harness.currentSocket().emit("message.start", sessionId = "rt-work-bot")
         advanceTimeBy(200)
         runCurrent()
         assertEquals(setOf("work"), harness.vm.runningBots.value)
 
         // Canonical Bot Chat finishes while the regular chat is still running: Bot Chat row clears.
         active["work"] = listOf("work-regular" to "working")
-        harness.socket.emit("message.complete", sessionId = "rt-work-bot")
+        harness.currentSocket().emit("message.complete", sessionId = "rt-work-bot")
         advanceTimeBy(200)
         runCurrent()
         assertEquals(emptySet(), harness.vm.runningBots.value)
+        assertEquals(true, harness.attention.running.value["work-regular"])
+
+        harness.vm.setVisible(false)
+        collectJob.cancel()
+        advanceTimeBy(6_000)
+        runCurrent()
+    }
+
+    @Test
+    fun reloadReconnectAndChatSwitchPreserveCanonicalBotChatStatus() = runTest(dispatcher, timeout = 10.seconds) {
+        val active = mutableMapOf<String?, List<Pair<String, String>>>(
+            "work" to listOf("work-regular" to "working"),
+        )
+        val harness = setup(authority = true, twoBotRoster, active, backgroundScope)
+        val collectJob = backgroundScope.launch { harness.vm.runningBots.collect {} }
+
+        harness.vm.bind(gateway.gatewayUrl)
+        harness.vm.setVisible(true)
+        runCurrent()
+        advanceTimeBy(200)
+        runCurrent()
+        assertEquals(emptySet(), harness.vm.runningBots.value)
+        assertEquals(true, harness.attention.running.value["work-regular"])
+
+        // Open the busy regular chat through ChatHost, then switch to the idle canonical Bot Chat.
+        val regular = harness.host.open(gateway.gatewayUrl, "work-regular", null, profile = "work")
+        regular.state.first { it.runtimeSessionId == "rt-work-regular" && it.running }
+        advanceTimeBy(200)
+        runCurrent()
+        assertEquals(emptySet(), harness.vm.runningBots.value)
+        assertEquals(true, harness.attention.running.value["work-regular"])
+
+        val botChat = harness.host.open(gateway.gatewayUrl, "work-bot", null, profile = "work")
+        botChat.state.first { it.runtimeSessionId == "rt-work-bot" && !it.running }
+        advanceTimeBy(200)
+        runCurrent()
+        assertEquals(emptySet(), harness.vm.runningBots.value)
+        assertEquals(true, harness.attention.running.value["work-regular"])
+
+        // Reload roster and re-open sidebar while the regular chat is still running.
+        harness.vm.refresh()
+        harness.currentSocket().emit("sessions.changed")
+        harness.vm.setVisible(false)
+        runCurrent()
+        harness.vm.setVisible(true)
+        advanceTimeBy(600)
+        runCurrent()
+        assertEquals(emptySet(), harness.vm.runningBots.value)
+        assertEquals(true, harness.attention.running.value["work-regular"])
+
+        // Drop the socket and reconnect with ops's canonical Bot Chat now working alongside work-regular.
+        active["ops"] = listOf("ops-bot" to "working")
+        harness.currentSocket().dropConnection()
+        advanceTimeBy(1_500)
+        runCurrent()
+        assertEquals(2, harness.connectCount())
+        (harness.connection.state.first { it is ConnectionState.Connected } as ConnectionState.Connected).client.ready.await()
+        advanceTimeBy(300)
+        runCurrent()
+        assertEquals(setOf("ops"), harness.vm.runningBots.value)
+        assertEquals(true, harness.attention.running.value["work-regular"])
+        assertEquals(true, harness.attention.running.value["ops-bot"])
 
         harness.vm.setVisible(false)
         collectJob.cancel()
