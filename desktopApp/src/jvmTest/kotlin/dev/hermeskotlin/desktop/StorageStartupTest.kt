@@ -21,10 +21,12 @@ class StorageStartupTest {
         for (language in LANGUAGES) withLocale(language) {
             val words = runBlocking { StoragePromptWords.load() }
             for (reason in SecureStorageException.Reason.entries) {
-                val guidance = runBlocking { storageGuidance(reason) }
-                SwingUtilities.invokeAndWait {
-                    val width = storageUnlockPane(reason, guidance, words, folder).preferredSize.width
-                    if (width > 360) tooWide += "$language ${reason.name}: ${width}px"
+                for (canSkipKeyring in listOf(false, true)) {
+                    val guidance = runBlocking { storageGuidance(reason, canSkipKeyring) }
+                    SwingUtilities.invokeAndWait {
+                        val width = storageUnlockPane(reason, guidance, words, folder, canSkipKeyring).preferredSize.width
+                        if (width > 360) tooWide += "$language ${reason.name}: ${width}px"
+                    }
                 }
             }
         }
@@ -120,6 +122,40 @@ class StorageStartupTest {
         }
         assertEquals(listOf(StorageChoice.Retry, StorageChoice.Quit), storageChoices(SecureStorageException.Reason.Unavailable))
         assertTrue(StorageChoice.StartFresh in storageChoices(SecureStorageException.Reason.Corrupt))
+    }
+
+    @Test fun goingWithoutAKeyringIsOfferedOnlyWhenItIsPossible() {
+        val unavailable = SecureStorageException.Reason.Unavailable
+        assertEquals(listOf(StorageChoice.Retry, StorageChoice.WithoutKeyring, StorageChoice.Quit),
+            storageChoices(unavailable, canSkipKeyring = true))
+        for (reason in SecureStorageException.Reason.entries - unavailable) {
+            assertFalse(StorageChoice.WithoutKeyring in storageChoices(reason, canSkipKeyring = true), reason.name)
+        }
+    }
+
+    @Test fun choosingToGoWithoutAKeyringOpensStorage() {
+        var skipped = 0
+        assertTrue(unlockDesktopStorage(
+            prepare = { if (skipped == 0) throw SecureStorageException(SecureStorageException.Reason.Unavailable) },
+            canSkipKeyring = { true },
+            skipKeyring = { skipped++ },
+            ask = { reason, guidance ->
+                assertEquals(runBlocking { storageGuidance(reason, canSkipKeyring = true) }, guidance)
+                StorageChoice.WithoutKeyring
+            },
+        ))
+        assertEquals(1, skipped)
+    }
+
+    @Test fun aKeyThatCannotBeWrittenIsReported() {
+        val asked = mutableListOf<SecureStorageException.Reason>()
+        assertFalse(unlockDesktopStorage(
+            prepare = { throw SecureStorageException(SecureStorageException.Reason.Unavailable) },
+            canSkipKeyring = { true },
+            skipKeyring = { throw SecureStorageException(SecureStorageException.Reason.Write) },
+            ask = { reason, _ -> asked += reason; if (asked.size == 1) StorageChoice.WithoutKeyring else StorageChoice.Quit },
+        ))
+        assertEquals(listOf(SecureStorageException.Reason.Unavailable, SecureStorageException.Reason.Write), asked)
     }
 
     @Test fun unlockNeverRunsOnTheAwtEventThread() {

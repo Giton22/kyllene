@@ -25,9 +25,11 @@
     <string name="storage_title">Kyllene-Speicher</string>
     <string name="storage_folder">Einstellungsordner:</string>
     <string name="storage_retry">Wiederholen</string>
+    <string name="storage_without_keyring">Fortfahren</string>
     <string name="storage_start_fresh">Neustart</string>
     <string name="storage_quit">Beenden</string>
     <string name="storage_with_start_fresh">%1$s „Neustart“ legt die Datei unter einem anderen Namen ab und öffnet Kyllene abgemeldet.</string>
+    <string name="storage_with_without_keyring">%1$s Du kannst auch ohne Schlüsselbund fortfahren. Deine Anmeldungen sind dann nur durch Dateirechte geschützt.</string>
     <string name="storage_unavailable">Kyllene konnte seinen Speicherschlüssel nicht abrufen. Entsperre den Schlüsselbund deines Desktops, prüfe, ob sein Secret-Portal verfügbar ist, und versuche es dann erneut.</string>
     <string name="storage_cancelled">Das Entsperren des Speichers wurde abgebrochen. Wähle „Wiederholen“, um ihn zu entsperren; vorhandene Daten bleiben erhalten.</string>
     <string name="storage_corrupt">Kyllene konnte seine verschlüsselten Einstellungen nicht öffnen. Stelle eine funktionierende Sicherung wieder her oder nutze die ursprüngliche App-Identität. Vorhandene Daten bleiben erhalten.</string>

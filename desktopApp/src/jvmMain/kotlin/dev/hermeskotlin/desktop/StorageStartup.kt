@@ -12,6 +12,7 @@ import org.jetbrains.compose.resources.getString
 
 internal enum class StorageChoice(val label: StringResource) {
     Retry(Res.string.storage_retry),
+    WithoutKeyring(Res.string.storage_without_keyring),
     StartFresh(Res.string.storage_start_fresh),
     Quit(Res.string.storage_quit),
 }
@@ -19,9 +20,12 @@ internal enum class StorageChoice(val label: StringResource) {
 /**
  * What the prompt offers. Retry only where it can succeed: a store that saw another window's change, or a format or
  * identity this build can't use, fails the same way until the app restarts. Settings that won't open with this key
- * can be set aside to start signed out.
+ * can be set aside to start signed out. [canSkipKeyring] says that nothing is encrypted yet, so a user whose keyring
+ * can't be reached may choose to go without one.
  */
-internal fun storageChoices(reason: SecureStorageException.Reason): List<StorageChoice> = when (reason) {
+internal fun storageChoices(reason: SecureStorageException.Reason, canSkipKeyring: Boolean = false): List<StorageChoice> = when (reason) {
+    SecureStorageException.Reason.Unavailable -> listOfNotNull(
+        StorageChoice.Retry, StorageChoice.WithoutKeyring.takeIf { canSkipKeyring }, StorageChoice.Quit)
     SecureStorageException.Reason.Corrupt -> listOf(StorageChoice.Retry, StorageChoice.StartFresh, StorageChoice.Quit)
     SecureStorageException.Reason.Changed, SecureStorageException.Reason.Unsupported,
     SecureStorageException.Reason.Version -> listOf(StorageChoice.Quit)
@@ -42,10 +46,15 @@ internal fun storageReasonText(reason: SecureStorageException.Reason): StringRes
     SecureStorageException.Reason.Unsupported -> Res.string.storage_unsupported
 }
 
-/** The prompt's text: the reason's guidance and what Start fresh does when offered. */
-internal suspend fun storageGuidance(reason: SecureStorageException.Reason): String {
+/** The prompt's text: the reason's guidance and what Start fresh or going without a keyring does when offered. */
+internal suspend fun storageGuidance(reason: SecureStorageException.Reason, canSkipKeyring: Boolean = false): String {
     val guidance = getString(storageReasonText(reason))
-    return if (StorageChoice.StartFresh in storageChoices(reason)) getString(Res.string.storage_with_start_fresh, guidance) else guidance
+    val choices = storageChoices(reason, canSkipKeyring)
+    return when {
+        StorageChoice.StartFresh in choices -> getString(Res.string.storage_with_start_fresh, guidance)
+        StorageChoice.WithoutKeyring in choices -> getString(Res.string.storage_with_without_keyring, guidance)
+        else -> guidance
+    }
 }
 
 /** The prompt's own words, read before it opens on the event thread. */
@@ -64,16 +73,26 @@ internal fun unlockDesktopStorage(
     prepare: suspend () -> Unit,
     startFresh: suspend () -> Unit = {},
     folder: String? = null,
-    ask: (SecureStorageException.Reason, String) -> StorageChoice = { reason, guidance -> askStorage(reason, guidance, folder) },
+    canSkipKeyring: () -> Boolean = { false },
+    skipKeyring: suspend () -> Unit = {},
+    ask: (SecureStorageException.Reason, String) -> StorageChoice = { reason, guidance ->
+        askStorage(reason, guidance, folder, canSkipKeyring())
+    },
 ): Boolean {
     check(!SwingUtilities.isEventDispatchThread()) { "Storage unlock must not run on the AWT event thread." }
+    var withoutKeyring = false
     while (true) {
         try {
-            runBlocking(Dispatchers.IO) { prepare() }
+            runBlocking(Dispatchers.IO) {
+                // Here, so that a key that can't be written is reported like any other failure.
+                if (withoutKeyring) { withoutKeyring = false; skipKeyring() }
+                prepare()
+            }
             return true
         } catch (failure: SecureStorageException) {
-            when (ask(failure.reason, runBlocking { storageGuidance(failure.reason) })) {
+            when (ask(failure.reason, runBlocking { storageGuidance(failure.reason, canSkipKeyring()) })) {
                 StorageChoice.Retry -> Unit
+                StorageChoice.WithoutKeyring -> withoutKeyring = true
                 // If setting the file aside fails, the next attempt fails the same way and asks again.
                 StorageChoice.StartFresh -> try { runBlocking(Dispatchers.IO) { startFresh() } } catch (_: SecureStorageException) {}
                 StorageChoice.Quit -> return false
@@ -88,6 +107,7 @@ internal fun storageUnlockPane(
     guidance: String,
     words: StoragePromptWords,
     folder: String? = null,
+    canSkipKeyring: Boolean = false,
 ): JOptionPane {
     val text = guidance.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
     val message = listOfNotNull<Any>(
@@ -95,23 +115,33 @@ internal fun storageUnlockPane(
         folder?.let { words.folder },
         folder?.let { JTextField(it, 18).apply { isEditable = false; caretPosition = 0 } },
     ).toTypedArray()
-    val choices = storageChoices(reason).map { words.choices.getValue(it) }.toTypedArray()
+    val choices = storageChoices(reason, canSkipKeyring).map { words.choices.getValue(it) }.toTypedArray()
     return JOptionPane(message, JOptionPane.ERROR_MESSAGE, JOptionPane.DEFAULT_OPTION, null, choices, choices.first())
 }
 
 /** The choice whose button was pressed; Quit when the prompt was closed instead. */
-internal fun storageChoiceOf(reason: SecureStorageException.Reason, pressed: Any?, words: StoragePromptWords): StorageChoice =
-    storageChoices(reason).firstOrNull { words.choices[it] == pressed } ?: StorageChoice.Quit
+internal fun storageChoiceOf(
+    reason: SecureStorageException.Reason,
+    pressed: Any?,
+    words: StoragePromptWords,
+    canSkipKeyring: Boolean = false,
+): StorageChoice =
+    storageChoices(reason, canSkipKeyring).firstOrNull { words.choices[it] == pressed } ?: StorageChoice.Quit
 
-private fun askStorage(reason: SecureStorageException.Reason, guidance: String, folder: String?): StorageChoice {
+private fun askStorage(
+    reason: SecureStorageException.Reason,
+    guidance: String,
+    folder: String?,
+    canSkipKeyring: Boolean,
+): StorageChoice {
     val words = runBlocking { StoragePromptWords.load() }
     var choice = StorageChoice.Quit
     SwingUtilities.invokeAndWait {
-        val pane = storageUnlockPane(reason, guidance, words, folder)
+        val pane = storageUnlockPane(reason, guidance, words, folder, canSkipKeyring)
         val dialog = pane.createDialog(null, words.title)
         try {
             dialog.isVisible = true
-            choice = storageChoiceOf(reason, pane.value, words)
+            choice = storageChoiceOf(reason, pane.value, words, canSkipKeyring)
         } finally { dialog.dispose() }
     }
     return choice

@@ -171,12 +171,23 @@ Linux Flatpak startup unlocks storage before settings, authentication and cache
 consumers are created. A failed unlock offers Retry and Quit; no plaintext or
 empty-store fallback is used. Unlock the desktop keyring and check Secret portal
 availability before retrying. A corrupt file or lost key requires a known-good
-backup and its original application identity; a replacement key cannot recover it.
-Ordinary non-Flatpak Linux keeps its existing plaintext store; it needs a separate
-Secret Service integration before credentials there are encrypted. Windows and
-macOS stores are unchanged. Missing metadata with a Flatpak runtime hint, present
-invalid metadata or read errors fail closed; environment hints never supply a key
-identity. No portal failure can select the legacy store after Flatpak selection.
+backup and its original application identity; a replacement key cannot recover
+it. Ordinary non-Flatpak Linux keeps its existing plaintext store; it needs a
+separate Secret Service integration before credentials there are encrypted.
+Windows and macOS stores are unchanged. Missing metadata with a Flatpak runtime
+hint, present invalid metadata or read errors fail closed; environment hints
+never supply a key identity. No portal failure can select the legacy store after
+Flatpak selection.
+
+Some desktops have no keyring at all (#705). When the key can't be retrieved and
+nothing is encrypted yet, the prompt also offers **No keyring**. Only that
+choice writes a random key to `settings.key`, beside `settings.secure`, readable
+by this user only; later starts use it and never ask the portal. The envelope and
+migration are the same, but anyone who can read the folder, or a backup of it, can
+decrypt the settings, including sign-ins, push identity keys and client
+certificates. Installing a keyring later does not move the settings to it. To go
+back, quit, move `settings.secure` and `settings.key` away, and sign in again.
+Settings already sealed with a keyring key are never offered this choice.
 
 The app derives an application-scoped AES-256 key with HKDF-SHA256. Its versioned
 AES-GCM envelope authenticates the application identity and optional portal token,
