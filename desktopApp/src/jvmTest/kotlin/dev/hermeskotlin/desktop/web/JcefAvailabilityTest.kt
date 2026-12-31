@@ -14,12 +14,41 @@ class JcefAvailabilityTest {
     @Test
     fun macOsIsUnavailableWhenFrameworkBundleIsMissing() {
         withTempDir { root ->
-            val missing = root.resolve("Contents/Frameworks/$MACOS_CEF_FRAMEWORK_RELATIVE_PATH")
+            val missing = root.resolve("Contents/$MACOS_CEF_FRAMEWORK_RELATIVE_PATH")
             assertFalse(
                 isJcefAvailable(
                     hasJcefModule = true,
                     osName = "Mac OS X",
                     macFrameworkPath = { missing.path },
+                ),
+            )
+        }
+    }
+
+    @Test
+    fun macOsIsUnavailableWhenFrameworkPathIsNotADirectoryOrBinaryIsADirectory() {
+        withTempDir { root ->
+            val fileAsFramework = root.resolve("Contents/$MACOS_CEF_FRAMEWORK_RELATIVE_PATH").apply {
+                parentFile.mkdirs()
+                writeText("not-a-bundle")
+            }
+            assertFalse(
+                isJcefAvailable(
+                    hasJcefModule = true,
+                    osName = "Mac OS X",
+                    macFrameworkPath = { fileAsFramework.path },
+                ),
+            )
+        }
+
+        withTempDir { root ->
+            val frameworkDir = root.resolve("Contents/$MACOS_CEF_FRAMEWORK_RELATIVE_PATH").apply { assertTrue(mkdirs()) }
+            assertTrue(frameworkDir.resolve(MACOS_CEF_FRAMEWORK_BINARY).mkdirs())
+            assertFalse(
+                isJcefAvailable(
+                    hasJcefModule = true,
+                    osName = "Mac OS X",
+                    macFrameworkPath = { frameworkDir.path },
                 ),
             )
         }

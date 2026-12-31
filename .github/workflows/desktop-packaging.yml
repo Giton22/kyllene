@@ -57,7 +57,16 @@ jobs:
           trap 'hdiutil detach "$mount_dir" -force >/dev/null 2>&1 || true; rmdir "$mount_dir" 2>/dev/null || true' EXIT
           hdiutil attach "$dmg" -nobrowse -readonly -mountpoint "$mount_dir"
           app="$mount_dir/Kyllene.app"
-          framework="$app/Contents/runtime/Contents/Frameworks/cef_server.app/Contents/Frameworks/Chromium Embedded Framework.framework"
+          src_frameworks="$(dirname "$HERALD_PACKAGING_JDK")/Frameworks"
+          dst_frameworks="$app/Contents/runtime/Contents/Frameworks"
+          framework="$dst_frameworks/cef_server.app/Contents/Frameworks/Chromium Embedded Framework.framework"
+          helper="$dst_frameworks/cef_server.app/Contents/Frameworks/jcef Helper.app/Contents/MacOS/jcef Helper"
           test -d "$framework"
           test -f "$framework/Chromium Embedded Framework"
+          test -x "$helper"
+          while IFS= read -r rel; do
+            test -L "$dst_frameworks/$rel" || { echo "Expected symlink preserved: $rel"; exit 1; }
+          done < <(cd "$src_frameworks" && find . -type l | sed 's|^\./||')
           codesign --verify --deep --strict --verbose=2 "$app"
+          codesign -dvv "$app" 2>&1 | grep -q 'flags=.*runtime'
+          codesign -d --entitlements :- "$app" 2>/dev/null | grep -q 'com.apple.security.cs.allow-jit'
