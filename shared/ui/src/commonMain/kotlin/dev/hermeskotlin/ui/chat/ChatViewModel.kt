@@ -608,7 +608,11 @@ class ChatViewModel(
     internal val screenShown: StateFlow<Boolean> = shown.asStateFlow()
     private val inSight = combine(shown, connection.idle) { shows, idle -> shows && !idle }
 
-    private val client: JsonRpcClient? get() = (connection.state.value as? ConnectionState.Connected)?.client
+    /**
+     * The socket to the open chat's gateway. Null also while the user switches gateways: the connection is on the new one
+     * before the chat is, and must not get what this chat asks for, least of all what is being typed in it.
+     */
+    private val client: JsonRpcClient? get() = target?.let { connection.clientFor(it.gateway.gatewayUrl) }
 
     private class CatalogRead(val chat: ChatTarget, val over: JsonRpcClient?, val answer: Deferred<SlashCatalog?>)
 
@@ -639,7 +643,7 @@ class ChatViewModel(
             // Another chat's commands go at once, not when this one's are in.
             if (query.chat != suggestedFor) emit(emptyList())
             suggestedFor = query.chat
-            emit(query.text?.let { completions(it, query.chat?.profile) }.orEmpty())
+            emit(if (query.text != null && query.chat != null) completions(query.text, query.chat) else emptyList())
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
@@ -647,7 +651,7 @@ class ChatViewModel(
         viewModelScope.launch {
             connection.state.collect {
                 // Another client may have changed the pet while this one was away.
-                if (it is ConnectionState.Connected) target?.let { open -> pets.bind(open.profile) }
+                if (client != null) target?.let { open -> pets.bind(open.profile) }
             }
         }
         // The catalog names the default model, which a new chat shows until it has its own; it may have changed while
@@ -897,7 +901,7 @@ class ChatViewModel(
         if (target.storedSessionId == null) viewModelScope.launch { lastChats.set(target.gateway.gatewayUrl, null, target.profile) }
         bind(target)
         val needsModels = !keepsModels(target)
-        if (connectionState.value is ConnectionState.Connected) {
+        if (client != null) {
             if (needsModels) loadModels()
             pets.bind(target.profile)
         }
@@ -1108,8 +1112,8 @@ class ChatViewModel(
     fun loadModels(withPrices: Boolean = false) {
         // A load still running belongs to whatever chat was open when it started.
         loadJob?.cancel()
+        val of = target?.let { it.gateway.gatewayUrl to it.profile } ?: return
         val chat = session.value
-        val of = target?.let { it.gateway.gatewayUrl to it.profile }
         val over = client
         modelsLoading = of
         modelsKept = false
@@ -1129,15 +1133,15 @@ class ChatViewModel(
     }
 
     /** False when the models couldn't be read. */
-    private suspend fun readModels(chat: ChatSession?, of: Pair<GatewayUrl, String?>?, over: JsonRpcClient?, withPrices: Boolean): Boolean {
+    private suspend fun readModels(chat: ChatSession?, of: Pair<GatewayUrl, String?>, over: JsonRpcClient?, withPrices: Boolean): Boolean {
         // Without a live session the catalog marks the default of the chat's profile.
         val runtimeSessionId = chat?.state?.value?.runtimeSessionId
-        val profile = of?.second
+        val (gateway, profile) = of
         fun keep(catalog: ModelCatalog) {
-            if (of != null && client === over) modelsRead()[of] = catalog
+            if (client === over) modelsRead()[of] = catalog
         }
         val catalog = try {
-            models.options(runtimeSessionId, profile)
+            models.options(gateway, runtimeSessionId, profile)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -1153,7 +1157,7 @@ class ChatViewModel(
         if (!withPrices) return true
         // Prices the gateway left out follow a few seconds later; the list works without them.
         val prices = try {
-            models.missingPrices(catalog, runtimeSessionId, profile)
+            models.missingPrices(gateway, catalog, runtimeSessionId, profile)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -1439,13 +1443,13 @@ class ChatViewModel(
 
     private fun isSlashQuery(text: String): Boolean = '\n' !in text && SlashCommand.looksLikeCommand(text) || text == "/"
 
-    private suspend fun completions(query: String, profile: String?): List<SlashSuggestion> = try {
+    private suspend fun completions(query: String, chat: ChatTarget): List<SlashSuggestion> = try {
         val runtimeId = session.value?.state?.value?.runtimeSessionId
-        val catalog = catalog()
+        val catalog = catalog(chat)
         if (query == "/") {
             catalog?.suggestions.orEmpty().filterNot { SlashRoute.hidden(it.text.removePrefix("/"), catalog) }
         } else {
-            slashApi.complete(query, runtimeId, profile).filter { row ->
+            slashApi.complete(chat.gateway.gatewayUrl, query, runtimeId, chat.profile).filter { row ->
                 if (row.kind == SlashKind.Option) row.text.trim() != query.trim()
                 else !SlashRoute.hidden(row.text.removePrefix("/").substringBefore(' '), catalog)
             }
@@ -1456,8 +1460,8 @@ class ChatViewModel(
         emptyList()
     }
 
-    private suspend fun catalog(): SlashCatalog? {
-        val chat = commandsFor ?: return null
+    private suspend fun catalog(chat: ChatTarget? = commandsFor): SlashCatalog? {
+        if (chat == null) return null
         val over = client
         val read = catalogRead?.takeIf { it.chat == chat && it.over === over } ?: CatalogRead(
             chat,
@@ -1465,7 +1469,7 @@ class ChatViewModel(
             // Lazy, so a read that fails at once does so after it was kept, not before.
             viewModelScope.async(start = CoroutineStart.LAZY) {
                 try {
-                    slashApi.catalog(session.value?.state?.value?.runtimeSessionId, chat.profile)
+                    slashApi.catalog(chat.gateway.gatewayUrl, session.value?.state?.value?.runtimeSessionId, chat.profile)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Exception) {

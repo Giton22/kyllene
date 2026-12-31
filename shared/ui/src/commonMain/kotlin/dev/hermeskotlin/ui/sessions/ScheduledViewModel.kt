@@ -244,6 +244,7 @@ class ScheduledViewModel(
 
     /** Reads the models of the profile the open form's job runs as (its own, or this page's bot for a new one). */
     fun loadModels() {
+        val url = gateway?.gatewayUrl ?: return
         val editor = _state.value.editor ?: return
         val profile = editor.jobId?.let { id -> _state.value.jobs.firstOrNull { it.id == id }?.profile } ?: owner?.profile
         val generation = editorGeneration
@@ -254,10 +255,10 @@ class ScheduledViewModel(
         viewModelScope.launch {
             val current = { generation == editorGeneration && modelsOf == profile }
             try {
-                val catalog = models.options(profile = profile)
+                val catalog = models.options(url, profile = profile)
                 if (current()) _modelPicker.update { it.copy(catalog = catalog, loading = false) }
                 val prices = try {
-                    models.missingPrices(catalog, profile = profile)
+                    models.missingPrices(url, catalog, profile = profile)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {

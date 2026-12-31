@@ -1,11 +1,17 @@
 package dev.hermeskotlin.core.slash
 
 import dev.hermeskotlin.core.chat.skillInvocationText
+import dev.hermeskotlin.core.gateway.GatewayUrl
+import dev.hermeskotlin.core.rpc.FakeGateway
+import dev.hermeskotlin.core.rpc.RpcException
+import dev.hermeskotlin.core.rpc.param
+import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNull
@@ -120,5 +126,18 @@ class SlashTest {
         ).joinToString("\n")
         assertEquals("/clean /work ship it", skillInvocationText(bundle))
         assertNull(skillInvocationText("[IMPORTANT: read the docs]"))
+    }
+
+    @Test
+    fun whatIsTypedInAChatGoesOnlyToItsGateway() = runTest {
+        val fake = FakeGateway(backgroundScope)
+        val api = SlashApi(fake.start())
+        val other = GatewayUrl.parse("https://other.example")
+        assertFailsWith<RpcException> { api.catalog(other, null, "work") }
+        assertFailsWith<RpcException> { api.complete(other, "/review sample note", null, "work") }
+        assertTrue(fake.sent("commands.catalog").isEmpty() && fake.sent("complete.slash").isEmpty())
+
+        api.complete(FakeGateway.URL, "/review sample note", null, "work")
+        assertEquals("/review sample note", fake.sent("complete.slash").single().param("text"))
     }
 }

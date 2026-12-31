@@ -2738,6 +2738,47 @@ class ChatViewModelTest {
     }
 
     @Test
+    fun aSwitchedConnectionGetsNothingOfTheChatStillOpenFromTheLastGateway() = runTest(dispatcher) {
+        val (vm, _) = viewModel {
+            when (it) {
+                "commands.catalog" -> commands
+                "complete.slash" -> """{"items":[]}"""
+                "model.options" -> models("small", "small")
+                else -> null
+            }
+        }
+        connection.start(gateway.gatewayUrl)
+        connection.state.first { it is ConnectionState.Connected }
+        vm.open(ChatTarget(gateway, null, null, profile = "work"))
+        backgroundScope.launch { vm.suggestions.collect {} }
+        type(vm, "/review sample note")
+        assertEquals(1, calls("complete.slash").size)
+
+        // The user switches gateways, and the screen is slow to follow.
+        val other = SavedGateway("https://other.example")
+        sent.clear()
+        connection.start(other.gatewayUrl)
+        connection.state.first { it is ConnectionState.Connected && it.gateway == other.gatewayUrl }
+        delay(1_000)
+        type(vm, "/review sample notes")
+        vm.loadModels(withPrices = true)
+        delay(5_000)
+        // Only the connection's own greeting.
+        assertEquals(sent, calls("client.capabilities").map { it.toString() })
+
+        // Its own chat is read for as soon as it is open.
+        vm.open(ChatTarget(other, null, null, profile = "home"))
+        runCurrent()
+        assertEquals("home", profileOf(calls("model.options").single()))
+        assertEquals("home", profileOf(calls("pet.info").single()))
+        assertEquals("small", vm.picker.value.catalog?.currentModel)
+        type(vm, "/review")
+        assertEquals("home", profileOf(calls("commands.catalog").single()))
+        assertEquals("home", profileOf(calls("complete.slash").single()))
+        assertTrue(sent.none { "sample" in it || "work" in it })
+    }
+
+    @Test
     fun theSameSlashInAnotherProfilesChatShowsThatProfilesCommands() = runTest(dispatcher) {
         val drafts = DraftStore(InMemoryKeyValueStore())
         drafts.set(gateway.gatewayUrl, "s2", "/", "home")

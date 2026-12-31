@@ -443,5 +443,16 @@ class ProjectsApiTest {
         }
     }
 
+    @Test
+    fun aPathBeingTypedGoesOnlyToItsChatsGateway() = runTest {
+        val fake = FakeGateway(backgroundScope)
+        fake.answer = { """{"items":[{"text":"@file:notes.md","display":"notes.md"}]}""" }
+        val api = ProjectsApi(fake.start(), fake.client)
+
+        assertFailsWith<RpcException> { api.completePath(GatewayUrl.parse("https://other.example"), "work", "no") }
+        assertTrue(fake.sent("complete.path").isEmpty())
+        assertEquals(1, api.completePath(FakeGateway.URL, "work", "no").size)
+    }
+
     private val JsonObject.params get() = getValue("params").jsonObject
 }

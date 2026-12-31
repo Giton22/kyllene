@@ -2,8 +2,8 @@ package dev.hermeskotlin.core.slash
 
 import dev.hermeskotlin.core.chat.asObjectList
 import dev.hermeskotlin.core.chat.string
-import dev.hermeskotlin.core.connection.ConnectionState
 import dev.hermeskotlin.core.connection.GatewayConnection
+import dev.hermeskotlin.core.gateway.GatewayUrl
 import dev.hermeskotlin.core.rpc.RpcException
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -237,11 +237,14 @@ sealed interface SlashResult {
     }
 }
 
-/** Completion and catalog reads over the live socket; running a command belongs to the chat. */
+/**
+ * Completion and catalog reads over the live socket, sent only when it is the named gateway's; running a command belongs
+ * to the chat.
+ */
 class SlashApi(private val connection: GatewayConnection) {
 
-    suspend fun catalog(runtimeSessionId: String?, profile: String?): SlashCatalog {
-        val result = client().request(
+    suspend fun catalog(gateway: GatewayUrl, runtimeSessionId: String?, profile: String?): SlashCatalog {
+        val result = client(gateway).request(
             "commands.catalog",
             buildJsonObject {
                 runtimeSessionId?.let { put("session_id", it) }
@@ -255,8 +258,8 @@ class SlashApi(private val connection: GatewayConnection) {
      * Ranked matches for [text] (`/rev`, or `/personality al` for an argument). Each suggestion's text
      * is the whole line to put in the composer. [profile] answers for a chat without a live session.
      */
-    suspend fun complete(text: String, runtimeSessionId: String?, profile: String?): List<SlashSuggestion> {
-        val result = client().request(
+    suspend fun complete(gateway: GatewayUrl, text: String, runtimeSessionId: String?, profile: String?): List<SlashSuggestion> {
+        val result = client(gateway).request(
             "complete.slash",
             buildJsonObject {
                 put("text", text)
@@ -267,7 +270,7 @@ class SlashApi(private val connection: GatewayConnection) {
         return parseCompletions(text, result)
     }
 
-    private fun client() = (connection.state.value as? ConnectionState.Connected)?.client
+    private fun client(gateway: GatewayUrl) = connection.clientFor(gateway)
         ?: throw RpcException(0, "Not connected to the gateway.")
 
     companion object {
