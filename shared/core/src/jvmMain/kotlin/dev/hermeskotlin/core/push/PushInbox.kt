@@ -7,6 +7,8 @@ data class PushSubscription(val gatewayUrl: String, val deviceId: String, val se
 /** Storage and crypto run on the caller's worker dispatcher; receive commits replay state before returning a message. */
 interface PushInbox {
     fun subscription(gatewayUrl: String): PushSubscription?
+    /** The active registration pin without reading or validating the ntfy replay cursor. */
+    fun pin(gatewayUrl: String): PushSubscription? = subscription(gatewayUrl)?.copy(sinceSeconds = null)
     fun current(subscription: PushSubscription): Boolean
     fun receive(subscription: PushSubscription, event: NtfyEvent): PushMessage?
     /** Store idempotent application data before marking an authenticated message as received. */

@@ -1,6 +1,14 @@
 package dev.hermeskotlin.core.push
 
+import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerialName
+import kotlinx.serialization.SerializationException
+import kotlinx.serialization.builtins.nullable
+import kotlinx.serialization.builtins.serializer
+import kotlinx.serialization.encoding.Decoder
+import kotlinx.serialization.encoding.Encoder
+import kotlinx.serialization.json.JsonDecoder
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.Serializable
 
 /**
@@ -34,6 +42,8 @@ data class PushMessage(
     val notify: Boolean = false,
     /** When a [CRON_RUN] finished, unix seconds. */
     val at: Long? = null,
+    /** The final persisted assistant row in [session], when the watcher supplies it. */
+    @SerialName("reply_row_id") @Serializable(with = ReplyRowId::class) val replyRowId: Long? = null,
 ) {
     companion object {
         // The types the phone acts on. The others in docs/push-protocol.md (approval, and the
@@ -58,6 +68,18 @@ data class PushMessage(
 
         /** Clocks differ; further ahead than this is a forgery or a broken clock. */
         const val MAX_SKEW_SECONDS = 300L
+    }
+}
+
+// Missing means legacy. A present field must be a positive JSON integer, never a coerced string or null.
+private object ReplyRowId : KSerializer<Long?> {
+    private val delegate = Long.serializer().nullable
+    override val descriptor = delegate.descriptor
+    override fun serialize(encoder: Encoder, value: Long?) = delegate.serialize(encoder, value)
+    override fun deserialize(decoder: Decoder): Long {
+        val number = (decoder as JsonDecoder).decodeJsonElement() as? JsonPrimitive
+        return number?.takeUnless { it.isString }?.content?.toLongOrNull()?.takeIf { it > 0 }
+            ?: throw SerializationException("Invalid reply row")
     }
 }
 
