@@ -253,14 +253,15 @@ class SlashApi(private val connection: GatewayConnection) {
 
     /**
      * Ranked matches for [text] (`/rev`, or `/personality al` for an argument). Each suggestion's text
-     * is the whole line to put in the composer.
+     * is the whole line to put in the composer. [profile] answers for a chat without a live session.
      */
-    suspend fun complete(text: String, runtimeSessionId: String?): List<SlashSuggestion> {
+    suspend fun complete(text: String, runtimeSessionId: String?, profile: String?): List<SlashSuggestion> {
         val result = client().request(
             "complete.slash",
             buildJsonObject {
                 put("text", text)
                 runtimeSessionId?.let { put("session_id", it) }
+                profile?.let { put("profile", it) }
             },
         ) as? JsonObject
         return parseCompletions(text, result)

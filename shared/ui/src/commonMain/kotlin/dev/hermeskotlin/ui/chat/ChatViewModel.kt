@@ -62,6 +62,7 @@ import dev.hermeskotlin.core.settings.AppSettings
 import dev.hermeskotlin.core.settings.RunningSend
 import dev.hermeskotlin.core.settings.ThemeMode
 import dev.hermeskotlin.core.pet.PetApi
+import dev.hermeskotlin.core.rpc.JsonRpcClient
 import dev.hermeskotlin.core.journey.JourneyApi
 import dev.hermeskotlin.ui.pet.PetController
 import dev.hermeskotlin.ui.journey.JourneyController
@@ -84,6 +85,9 @@ import dev.hermeskotlin.core.slash.SlashCommand
 import dev.hermeskotlin.core.slash.SlashKind
 import dev.hermeskotlin.core.slash.SlashRoute
 import dev.hermeskotlin.core.slash.SlashSuggestion
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.FlowPreview
@@ -91,10 +95,10 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.debounce
-import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
@@ -111,7 +115,9 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.runningReduce
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.transformLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonObject
@@ -525,6 +531,26 @@ class ChatViewModel(
     private var loadJob: Job? = null
     val picker: StateFlow<ModelPickerState> = _picker.asStateFlow()
 
+    // Up here, before the observers below: on a connection that is already up they run at once.
+
+    /** The catalogs read over [modelsReadOver], by gateway and profile, with no chat's model marked. */
+    private val modelsRead = mutableMapOf<Pair<GatewayUrl, String?>, ModelCatalog>()
+
+    /** The connection [modelsRead] came over: a new one, perhaps to an updated gateway, starts over. */
+    private var modelsReadOver: JsonRpcClient? = null
+
+    /** What [loadJob] reads the catalog of. */
+    private var modelsLoading: Pair<GatewayUrl, String?>? = null
+
+    /** The picker's catalog was read for an earlier chat, or over an earlier connection. */
+    private var modelsKept = false
+
+    /** The connection the picker's catalog was asked for over, or found to be good for. */
+    private var pickerReadOver: JsonRpcClient? = null
+
+    /** The connection the default model in the picker's catalog came over. */
+    private var defaultReadOver: JsonRpcClient? = null
+
     private val _attachments = MutableStateFlow<List<OutgoingAttachment>>(emptyList())
 
     /** Files waiting in the composer for the next send. */
@@ -580,34 +606,55 @@ class ChatViewModel(
      */
     private val shown = MutableStateFlow(true)
     internal val screenShown: StateFlow<Boolean> = shown.asStateFlow()
+    private val inSight = combine(shown, connection.idle) { shows, idle -> shows && !idle }
 
-    private class CatalogRead(val chat: ChatTarget, val answer: Deferred<SlashCatalog?>)
+    private val client: JsonRpcClient? get() = (connection.state.value as? ConnectionState.Connected)?.client
+
+    private class CatalogRead(val chat: ChatTarget, val over: JsonRpcClient?, val answer: Deferred<SlashCatalog?>)
 
     /**
-     * The commands and skills of the open chat's profile; fetched once per chat, on the first `/`. The read is its own
-     * job, so the letters typed while it's on its way wait for the one answer.
+     * The commands and skills of the open chat's profile; fetched once per chat and connection, on the first `/`. The
+     * read is its own job, so the letters typed while it's on its way wait for the one answer.
      */
     private var catalogRead: CatalogRead? = null
 
+    /** The chat the `/` list is for: the open one, once [session] is its too. */
+    private var commandsFor by mutableStateOf<ChatTarget?>(null)
+
+    /** The chat [suggestions] last answered for. */
+    private var suggestedFor: ChatTarget? = null
+
+    /** What the `/` list answers: the same text in another chat, or over another connection, has other commands. */
+    private data class SlashQuery(val text: String?, val chat: ChatTarget?, val over: JsonRpcClient?)
+
     /** Rows for the `/` list above the composer; empty hides it. */
-    val suggestions: StateFlow<List<SlashSuggestion>> = snapshotFlow { composer.text.toString() }
-        .map { it.takeIf(::isSlashQuery) }
+    val suggestions: StateFlow<List<SlashSuggestion>> = combine(
+        snapshotFlow { composer.text.toString() to commandsFor },
+        // A lost link leaves the list as it is.
+        connection.state.map { client }.runningReduce { last, now -> now ?: last }.distinctUntilChanged(),
+    ) { (text, chat), over -> SlashQuery(text.takeIf(::isSlashQuery), chat, over) }
         .distinctUntilChanged()
-        .debounce { if (it == null || it == "/") 0 else COMPLETION_DEBOUNCE_MS }
-        .mapLatest { query -> query?.let { completions(it) }.orEmpty() }
+        .debounce { if (it.text == null || it.text == "/") 0 else COMPLETION_DEBOUNCE_MS }
+        .transformLatest { query ->
+            // Another chat's commands go at once, not when this one's are in.
+            if (query.chat != suggestedFor) emit(emptyList())
+            suggestedFor = query.chat
+            emit(query.text?.let { completions(it, query.chat?.profile) }.orEmpty())
+        }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     init {
-        // The catalog names the default model, which a new chat shows until it has its own.
         viewModelScope.launch {
             connection.state.collect {
-                if (it !is ConnectionState.Connected) return@collect
-                if (modelsReadOver !== it.client) modelsRead.clear()
-                modelsReadOver = it.client
-                if (_picker.value.catalog == null) loadModels()
                 // Another client may have changed the pet while this one was away.
-                target?.let { open -> pets.bind(open.profile) }
+                if (it is ConnectionState.Connected) target?.let { open -> pets.bind(open.profile) }
             }
+        }
+        // The catalog names the default model, which a new chat shows until it has its own; it may have changed while
+        // there was no connection.
+        viewModelScope.launch {
+            combine(connection.state, inSight) { _, seen -> client.takeIf { seen } }.distinctUntilChanged()
+                .collect { if (it != null) checkModels(it) }
         }
         viewModelScope.launch {
             combine(state.map { Triple(it.runtimeSessionId, it.provider, it.model) }.distinctUntilChanged(), _picker) { _, _ -> }
@@ -807,6 +854,7 @@ class ChatViewModel(
         // inline data: URLs are immutable and stay keyed by gateway and profile.
         if (session.value !== chat) mediaCache.keys.removeAll { !it.source.startsWith("data:") }
         session.value = chat
+        commandsFor = target.sameChatIdentity()
         widgetSession.value = chat?.let { it to target }
     }
 
@@ -992,18 +1040,6 @@ class ChatViewModel(
         usage.load(target.gateway.gatewayUrl, state.value.storedSessionId, target.profile, session.value)
     }
 
-    /** The catalogs read over [modelsReadOver], by gateway and profile, with no chat's model marked. */
-    private val modelsRead = mutableMapOf<Pair<GatewayUrl, String?>, ModelCatalog>()
-
-    /** The connection [modelsRead] came over: a new one, perhaps to an updated gateway, starts over. */
-    private var modelsReadOver: Any? = null
-
-    /** What [loadJob] reads the catalog of. */
-    private var modelsLoading: Pair<GatewayUrl, String?>? = null
-
-    /** The picker's catalog was read for an earlier chat ([keepsModels]). */
-    private var modelsKept = false
-
     /**
      * Shows [target], just opened, the models an earlier chat of its profile read, or is reading; false when they must
      * be read. A stored chat brings its own model, so out of the catalog it only needs what that model can do, which is
@@ -1012,12 +1048,15 @@ class ChatViewModel(
      */
     private fun keepsModels(target: ChatTarget): Boolean {
         val profile = target.gateway.gatewayUrl to target.profile
-        val loading = loadJob?.isActive == true && modelsLoading == profile
+        val earlier = modelsRead()[profile]
+        // One that failed and waits to be tried again isn't worth waiting for.
+        val loading = loadJob?.isActive == true && modelsLoading == profile && (_picker.value.loading || earlier != null)
         // One for another profile must not land in this chat's picker.
         if (!loading) loadJob?.cancel()
-        val read = modelsRead[profile].takeIf { target.storedSessionId != null }
+        val read = earlier.takeIf { target.storedSessionId != null }
         val kept = target.storedSessionId != null && (read != null || loading)
         modelsKept = kept
+        if (read != null) pickerReadOver = client
         // Never the previous chat's own: that one marks its model, and this chat must not show it.
         _picker.update { it.copy(catalog = read, loading = loading && it.loading, error = null, confirm = null) }
         return kept
@@ -1033,48 +1072,98 @@ class ChatViewModel(
         return if (chat.model == null) chat.runtimeSessionId != null else catalog.find(chat.provider, chat.model) == null
     }
 
+    /** Over a new connection, [over], reads the models again if the open chat shows what may have changed. */
+    private fun checkModels(over: JsonRpcClient) {
+        val open = target ?: return
+        if (pickerReadOver === over) return
+        if (_picker.value.catalog == null || startsOnDefault(open)) return loadModels()
+        pickerReadOver = over
+        modelsKept = true
+        if (keptModelsFallShort()) loadModels()
+    }
+
+    /** Unsent and with nothing picked, [open] starts on its profile's default. */
+    private fun startsOnDefault(open: ChatTarget) = open.storedSessionId == null && session.value?.state?.value?.model == null
+
+    /** The open chat can't show its model without the catalog. */
+    private fun needsModels() = _picker.value.catalog == null || session.value?.state?.value?.model == null
+
+    /** [modelsRead], emptied first when it's from an earlier connection. */
+    private fun modelsRead(): MutableMap<Pair<GatewayUrl, String?>, ModelCatalog> {
+        val over = client
+        if (over != null && over !== modelsReadOver) {
+            modelsRead.clear()
+            modelsReadOver = over
+        }
+        return modelsRead
+    }
+
     private fun ModelCatalog.unmarked() = copy(currentModel = null, currentProvider = null)
 
     /**
      * Refreshes the catalog for the open chat (its current model marked). [withPrices] (when the picker opens) also
-     * fetches prices the gateway left out, a few seconds later; see [ModelsApi.missingPrices].
+     * fetches prices the gateway left out, a few seconds later; see [ModelsApi.missingPrices]. A read that failed is
+     * tried again, each time later, while the chat can't show its model without it.
      */
     fun loadModels(withPrices: Boolean = false) {
         // A load still running belongs to whatever chat was open when it started.
         loadJob?.cancel()
         val chat = session.value
-        val profile = target?.profile
         val of = target?.let { it.gateway.gatewayUrl to it.profile }
+        val over = client
         modelsLoading = of
         modelsKept = false
+        pickerReadOver = over
         _picker.update { it.copy(loading = true, error = null) }
         loadJob = viewModelScope.launch {
-            try {
-                // Without a live session the catalog marks the default of the chat's profile.
-                val runtimeSessionId = chat?.state?.value?.runtimeSessionId
-                val catalog = models.options(runtimeSessionId, profile)
-                if (of != null) modelsRead[of] = catalog.unmarked()
-                // Another chat of the profile may be open by now, which took the read over.
-                _picker.update { it.copy(catalog = if (session.value === chat) catalog else catalog.unmarked(), loading = false) }
-                if (!withPrices) return@launch
-                // Prices the gateway left out follow a few seconds later; the list works without them.
-                val prices = try {
-                    models.missingPrices(catalog, runtimeSessionId, profile)
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    null
-                }
-                prices?.let { found ->
-                    if (of != null) modelsRead[of] = catalog.unmarked().withPrices(found)
-                    _picker.update { it.copy(catalog = it.catalog?.withPrices(found)) }
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                _picker.update { it.copy(loading = false, error = e.message.orEmpty()) }
+            var retryMs = MODELS_RETRY_MS
+            while (!readModels(chat, of, over, withPrices)) {
+                if (!needsModels()) return@launch
+                delay(retryMs)
+                retryMs = minOf(retryMs * 2, MODELS_RETRY_MAX_MS)
+                inSight.first { it }
+                // A new connection reads them by itself.
+                if (over == null || client !== over || !needsModels()) return@launch
             }
         }
+    }
+
+    /** False when the models couldn't be read. */
+    private suspend fun readModels(chat: ChatSession?, of: Pair<GatewayUrl, String?>?, over: JsonRpcClient?, withPrices: Boolean): Boolean {
+        // Without a live session the catalog marks the default of the chat's profile.
+        val runtimeSessionId = chat?.state?.value?.runtimeSessionId
+        val profile = of?.second
+        fun keep(catalog: ModelCatalog) {
+            if (of != null && client === over) modelsRead()[of] = catalog
+        }
+        val catalog = try {
+            models.options(runtimeSessionId, profile)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // The default of an earlier connection may no longer be what the chat starts on: better none than a wrong one.
+            val outdated = defaultReadOver !== over && target?.let(::startsOnDefault) == true
+            _picker.update { it.copy(catalog = if (outdated) it.catalog?.unmarked() else it.catalog, loading = false, error = e.message.orEmpty()) }
+            return false
+        }
+        keep(catalog.unmarked())
+        defaultReadOver = over
+        // Another chat of the profile may be open by now, which took the read over.
+        _picker.update { it.copy(catalog = if (session.value === chat) catalog else catalog.unmarked(), loading = false, error = null) }
+        if (!withPrices) return true
+        // Prices the gateway left out follow a few seconds later; the list works without them.
+        val prices = try {
+            models.missingPrices(catalog, runtimeSessionId, profile)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            null
+        }
+        prices?.let { found ->
+            keep(catalog.unmarked().withPrices(found))
+            _picker.update { it.copy(catalog = it.catalog?.withPrices(found)) }
+        }
+        return true
     }
 
     fun selectModel(model: ModelOption, confirmed: Boolean = false) {
@@ -1350,13 +1439,13 @@ class ChatViewModel(
 
     private fun isSlashQuery(text: String): Boolean = '\n' !in text && SlashCommand.looksLikeCommand(text) || text == "/"
 
-    private suspend fun completions(query: String): List<SlashSuggestion> = try {
+    private suspend fun completions(query: String, profile: String?): List<SlashSuggestion> = try {
         val runtimeId = session.value?.state?.value?.runtimeSessionId
         val catalog = catalog()
         if (query == "/") {
             catalog?.suggestions.orEmpty().filterNot { SlashRoute.hidden(it.text.removePrefix("/"), catalog) }
         } else {
-            slashApi.complete(query, runtimeId).filter { row ->
+            slashApi.complete(query, runtimeId, profile).filter { row ->
                 if (row.kind == SlashKind.Option) row.text.trim() != query.trim()
                 else !SlashRoute.hidden(row.text.removePrefix("/").substringBefore(' '), catalog)
             }
@@ -1368,9 +1457,11 @@ class ChatViewModel(
     }
 
     private suspend fun catalog(): SlashCatalog? {
-        val chat = target?.sameChatIdentity() ?: return null
-        val read = catalogRead?.takeIf { it.chat == chat } ?: CatalogRead(
+        val chat = commandsFor ?: return null
+        val over = client
+        val read = catalogRead?.takeIf { it.chat == chat && it.over === over } ?: CatalogRead(
             chat,
+            over,
             // Lazy, so a read that fails at once does so after it was kept, not before.
             viewModelScope.async(start = CoroutineStart.LAZY) {
                 try {
@@ -1379,7 +1470,7 @@ class ChatViewModel(
                     throw e
                 } catch (_: Exception) {
                     // The next letter asks again.
-                    if (catalogRead?.chat == chat) catalogRead = null
+                    if (catalogRead?.let { it.chat == chat && it.over === over } == true) catalogRead = null
                     null
                 }
             },
@@ -2023,6 +2114,10 @@ class ChatViewModel(
 
         /** Typing pauses this long before asking the gateway for matches. */
         const val COMPLETION_DEBOUNCE_MS = 120L
+
+        /** The waits after reads of the models that failed, doubled each time. */
+        const val MODELS_RETRY_MS = 2_000L
+        const val MODELS_RETRY_MAX_MS = 60_000L
 
         /** Typing pauses this long before the draft is written to storage. */
         const val DRAFT_SAVE_DEBOUNCE_MS = 400L

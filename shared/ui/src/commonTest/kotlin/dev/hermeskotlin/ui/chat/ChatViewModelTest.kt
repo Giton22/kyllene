@@ -68,6 +68,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.coroutines.test.resetMain
@@ -526,6 +527,8 @@ class ChatViewModelTest {
         authority: Boolean = false,
         runningSend: RunningSend = RunningSend.Steer,
         hideKeyboardAfterSend: Boolean = true,
+        /** Runs once there is a [connection], before the view model is made. */
+        beforeViewModel: () -> Unit = {},
         answer: (String) -> String? = { null },
     ): Pair<ChatViewModel, ChatHost> {
         val cookies = PersistentCookiesStorage(InMemoryKeyValueStore())
@@ -545,6 +548,7 @@ class ChatViewModelTest {
         connection = GatewayConnection(AuthApi(client, cookies), { _, _ -> ReadyGateway(sent, authority, answer).also { socket = it } }, scope)
         val sessions = SessionsApi(client)
         val chatHost = ChatHost(connection, sessions, scope)
+        beforeViewModel()
         val vm = ChatViewModel(
             connection, chatHost, LastChatStore(InMemoryKeyValueStore()), drafts,
             ModelsApi(connection), MediaApi(client), SlashApi(connection), sessions, ProfilesApi(client),
@@ -2425,6 +2429,17 @@ class ChatViewModelTest {
 
     private fun calls(method: String) = sent.map { Json.parseToJsonElement(it).jsonObject }.filter { it["method"]?.jsonPrimitive?.content == method }
 
+    /** The link is lost, and comes back by itself. */
+    private suspend fun TestScope.reconnect() {
+        val old = socket
+        socket!!.close(1001, "restarting")
+        while (socket === old) delay(100)
+        connection.state.first { it is ConnectionState.Connected }
+        runCurrent()
+    }
+
+    private fun profileOf(call: JsonObject?) = call?.get("params")?.jsonObject?.get("profile")?.jsonPrimitive?.content
+
     private suspend fun TestScope.type(vm: ChatViewModel, text: String) {
         vm.composer.setTextAndPlaceCursorAtEnd(text)
         Snapshot.sendApplyNotifications()
@@ -2597,10 +2612,9 @@ class ChatViewModelTest {
         vm.picker.first { it.catalog != null && !it.loading }
         val before = calls("model.options").size
 
-        val old = socket
-        socket!!.close(1001, "restarting")
-        while (socket === old) delay(100)
-        connection.state.first { it is ConnectionState.Connected }
+        reconnect()
+        // The open chat runs on a model of its own, so it has nothing to ask.
+        assertEquals(before, calls("model.options").size)
         vm.open(ChatTarget(gateway, "s2", "Second"))
         runCurrent()
 
@@ -2688,5 +2702,163 @@ class ChatViewModelTest {
         val catalog = assertNotNull(vm.picker.value.catalog)
         assertNull(catalog.currentModel)
         assertEquals(listOf("small", "large"), catalog.providers.single().models.map { it.id })
+    }
+
+    /** Outside a test coroutine, so what the view model starts runs at once, as on the app's main thread. */
+    @Test
+    fun aChatWindowOpensOnAConnectionThatIsAlreadyUp() {
+        val (vm, _) = viewModel(beforeViewModel = {
+            connection.start(gateway.gatewayUrl)
+            dispatcher.scheduler.runCurrent()
+            assertTrue(connection.state.value is ConnectionState.Connected)
+        }) { if (it == "model.options") models("small", "small", "large") else null }
+        vm.open(ChatTarget(gateway, null, null))
+        dispatcher.scheduler.runCurrent()
+        assertEquals("small", vm.picker.value.catalog?.currentModel)
+
+        // The part that was hurt goes on working: another connection is noticed.
+        val before = calls("model.options").size
+        connection.stop()
+        connection.start(gateway.gatewayUrl)
+        dispatcher.scheduler.runCurrent()
+        assertEquals(before + 1, calls("model.options").size)
+    }
+
+    @Test
+    fun commandsAreAskedOfTheChatsOwnProfile() = runTest(dispatcher) {
+        val (vm, _) = viewModel { if (it == "commands.catalog") commands else null }
+        connection.start(gateway.gatewayUrl)
+        connection.state.first { it is ConnectionState.Connected }
+        vm.open(ChatTarget(gateway, null, null, profile = "work"))
+        backgroundScope.launch { vm.suggestions.collect {} }
+        type(vm, "/")
+        type(vm, "/r")
+        assertEquals("work", profileOf(calls("commands.catalog").single()))
+        assertEquals("work", profileOf(calls("complete.slash").single()))
+    }
+
+    @Test
+    fun theSameSlashInAnotherProfilesChatShowsThatProfilesCommands() = runTest(dispatcher) {
+        val drafts = DraftStore(InMemoryKeyValueStore())
+        drafts.set(gateway.gatewayUrl, "s2", "/", "home")
+        var answer = """{"pairs":[["/research","Look something up"]]}"""
+        val (vm, _) = viewModel(drafts) {
+            when (it) {
+                "session.resume" -> resumed("small")
+                "commands.catalog" -> answer
+                else -> null
+            }
+        }
+        connection.start(gateway.gatewayUrl)
+        connection.state.first { it is ConnectionState.Connected }
+        vm.open(ChatTarget(gateway, "s1", null, profile = "work"))
+        backgroundScope.launch { vm.suggestions.collect {} }
+        type(vm, "/")
+        assertEquals(listOf("/research"), vm.suggestions.value.map { it.text })
+
+        // The other chat's draft is a slash too; until its commands are in, the last chat's aren't shown for them.
+        answer = ReadyGateway.HOLD
+        vm.open(ChatTarget(gateway, "s2", null, profile = "home"))
+        Snapshot.sendApplyNotifications()
+        delay(200)
+        assertEquals("/", vm.composer.text.toString())
+        assertEquals(emptyList(), vm.suggestions.value)
+        val asked = calls("commands.catalog").last()
+        assertEquals("home", profileOf(asked))
+        socket!!.push("""{"jsonrpc":"2.0","id":${asked["id"]},"result":{"pairs":[["/review","Review a change"]]}}""")
+        runCurrent()
+        assertEquals(listOf("/review"), vm.suggestions.value.map { it.text })
+    }
+
+    @Test
+    fun aNewConnectionAsksForTheCommandsAgain() = runTest(dispatcher) {
+        var answer = """{"pairs":[["/research","Look something up"]]}"""
+        val (vm, _) = viewModel { if (it == "commands.catalog") answer else null }
+        connection.start(gateway.gatewayUrl)
+        connection.state.first { it is ConnectionState.Connected }
+        vm.open(ChatTarget(gateway, null, null))
+        backgroundScope.launch { vm.suggestions.collect {} }
+        type(vm, "/")
+        assertEquals(listOf("/research"), vm.suggestions.value.map { it.text })
+
+        answer = """{"pairs":[["/review","Review a change"]]}"""
+        reconnect()
+        assertEquals(listOf("/review"), vm.suggestions.value.map { it.text })
+        assertEquals(2, calls("commands.catalog").size)
+    }
+
+    @Test
+    fun anUnsentChatShowsTheDefaultOfTheNewConnection() = runTest(dispatcher) {
+        var default = "small"
+        val (vm, _) = viewModel { if (it == "model.options") models(default, "small", "large") else null }
+        vm.open(ChatTarget(gateway, null, null, profile = "work"))
+        connection.start(gateway.gatewayUrl)
+        vm.picker.first { it.catalog != null && !it.loading }
+        fun shown() = ModelSelection.of(vm.state.value, vm.picker.value.catalog).model
+        assertEquals("small", shown())
+
+        default = "large"
+        reconnect()
+        assertEquals("large", shown())
+
+        // What the user picked is what it starts on, whatever the default is by then.
+        vm.selectModel(ModelOption(id = "small", provider = "acme"))
+        runCurrent()
+        assertEquals("small", shown())
+        reconnect()
+        assertEquals("small", shown())
+        vm.loadModels()
+        runCurrent()
+        assertEquals("large", vm.picker.value.catalog?.currentModel)
+        assertEquals("small", shown())
+    }
+
+    @Test
+    fun aNewChatsDefaultThatCouldNotBeReadIsReadAgain() = runTest(dispatcher) {
+        val (vm, _) = viewModel { if (it == "model.options") ReadyGateway.HOLD else null }
+        vm.open(ChatTarget(gateway, null, null, profile = "work"))
+        connection.start(gateway.gatewayUrl)
+        connection.state.first { it is ConnectionState.Connected }
+        runCurrent()
+        fun busy() = socket!!.push("""{"jsonrpc":"2.0","id":${calls("model.options").last()["id"]},"error":{"code":5020,"message":"busy"}}""")
+        assertEquals(1, calls("model.options").size)
+        busy()
+        delay(3_000)
+        assertEquals(2, calls("model.options").size)
+
+        // Out of sight it waits.
+        vm.onScreen(false)
+        busy()
+        delay(600_000)
+        assertEquals(2, calls("model.options").size)
+        vm.onScreen(true)
+        runCurrent()
+        assertEquals(3, calls("model.options").size)
+        socket!!.push("""{"jsonrpc":"2.0","id":${calls("model.options").last()["id"]},"result":${models("small", "small")}}""")
+        runCurrent()
+        assertEquals("small", ModelSelection.of(vm.state.value, vm.picker.value.catalog).model)
+        assertNull(vm.picker.value.error)
+        delay(600_000)
+        assertEquals(3, calls("model.options").size)
+    }
+
+    @Test
+    fun aDefaultThatCouldNotBeReadAfterAReconnectIsReadAgain() = runTest(dispatcher) {
+        var answer = models("small", "small", "large")
+        val (vm, _) = viewModel { if (it == "model.options") answer else null }
+        vm.open(ChatTarget(gateway, null, null))
+        connection.start(gateway.gatewayUrl)
+        vm.picker.first { it.catalog != null && !it.loading }
+
+        answer = ReadyGateway.HOLD
+        reconnect()
+        val asked = calls("model.options").last()
+        answer = models("large", "small", "large")
+        socket!!.push("""{"jsonrpc":"2.0","id":${asked["id"]},"error":{"code":5020,"message":"busy"}}""")
+        runCurrent()
+        // The last connection's default isn't shown for one that may have another.
+        assertNull(ModelSelection.of(vm.state.value, vm.picker.value.catalog).model)
+        delay(5_000)
+        assertEquals("large", ModelSelection.of(vm.state.value, vm.picker.value.catalog).model)
     }
 }
