@@ -73,6 +73,7 @@ class ScheduledViewModelTest {
     private var createdQuery: String? = null
     private var createdBody: String? = null
     private var updatedBody: String? = null
+    private var updatedQuery: String? = null
 
     private var page: ScheduledViewModel? = null
 
@@ -135,6 +136,7 @@ class ScheduledViewModelTest {
                 request.url.encodedPath == "/api/cron/jobs/r2/runs" ->
                     respond("""{"runs":[{"id":"run2","source":"cron","started_at":1700000000}]}""", HttpStatusCode.OK, json)
                 request.method == HttpMethod.Put -> {
+                    updatedQuery = request.url.encodedQuery
                     updatedBody = request.body.toByteArray().decodeToString()
                     respond("""{"id":"a1","name":"Briefing","prompt":"Brief me","schedule":{"kind":"cron","expr":"0 9 * * *"}}""", HttpStatusCode.OK, json)
                 }
@@ -406,6 +408,78 @@ class ScheduledViewModelTest {
         asked.complete(Unit)
         delay(1_000)
         assertTrue(vm.state.value.openJob!!.paused)
+    }
+
+    @Test
+    fun anOpenJobAskedForBeforeTheListDoesNotUndoIt() = runTest(dispatcher) {
+        val vm = viewModel(connected = true)
+        vm.bind(gateway)
+        vm.awaitLoaded()
+        val asked = CompletableDeferred<Unit>()
+        jobGate = asked
+        vm.openJob("a1")
+        delay(1_000)
+        assertEquals(1, jobReads)
+
+        jobsBody = """[{"id":"a1","name":"Briefing","state":"paused"}]"""
+        vm.refresh()
+        delay(1_000)
+        assertTrue(vm.state.value.openJob!!.paused)
+        jobGate = CompletableDeferred()
+        asked.complete(Unit)
+        delay(1_000)
+        assertTrue(vm.state.value.openJob!!.paused)
+    }
+
+    private val scribesBrief = """{"id":"a1","profile":"default","name":"[bot:scribe] Brief","prompt":"Brief me","schedule":{"kind":"cron","expr":"0 9 * * *"}}"""
+
+    /** Scribe's routine is open in the form with a new prompt when its id becomes [now]; saves, and says what the page then has. */
+    private suspend fun TestScope.saveScribesBriefOnce(now: String, owner: RoutineOwner? = RoutineOwner("scribe", "Scribe")): ScheduledViewModel {
+        jobsBody = "[$scribesBrief]"
+        val vm = viewModel(connected = true)
+        vm.bind(gateway, owner)
+        vm.awaitLoaded()
+        vm.openJob("a1")
+        delay(1_000)
+        vm.editJob()
+        vm.prompt.setTextAndPlaceCursorAtEnd("Only for scribe")
+        jobsBody = "[$now]"
+        event("cron.changed")
+        delay(8_000)
+        vm.saveJob()
+        delay(1_000)
+        return vm
+    }
+
+    @Test
+    fun aRoutineOpenInTheFormIsSavedInItsStore() = runTest(dispatcher) {
+        saveScribesBriefOnce(scribesBrief)
+        assertEquals("profile=default", updatedQuery)
+        assertTrue("Only for scribe" in updatedBody!!)
+    }
+
+    @Test
+    fun aRoutineThatWentToAnotherBotIsNotSavedOver() = runTest(dispatcher) {
+        val vm = saveScribesBriefOnce(scribesBrief.replace("[bot:scribe]", "[bot:reader]"))
+        assertNull(updatedBody)
+        assertNotNull(vm.state.value.editor?.error)
+        assertEquals("Only for scribe", vm.prompt.text.toString())
+    }
+
+    @Test
+    fun aCopyInAnotherStoreIsNotSavedOver() = runTest(dispatcher) {
+        val copy = """{"id":"a1","profile":"archive","name":"Backup","prompt":"Old","schedule":{"kind":"cron","expr":"0 9 * * *"}}"""
+        val vm = saveScribesBriefOnce(copy)
+        assertNull(updatedBody)
+        assertNotNull(vm.state.value.editor?.error)
+    }
+
+    @Test
+    fun aCopyInAnotherStoreIsNotSavedOverFromThePageOfEveryJob() = runTest(dispatcher) {
+        val copy = """{"id":"a1","profile":"archive","name":"Backup","prompt":"Old","schedule":{"kind":"cron","expr":"0 9 * * *"}}"""
+        val vm = saveScribesBriefOnce(copy, owner = null)
+        assertNull(updatedBody)
+        assertNotNull(vm.state.value.editor?.error)
     }
 
     @Test

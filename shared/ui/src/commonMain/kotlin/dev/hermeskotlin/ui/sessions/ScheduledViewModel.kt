@@ -64,6 +64,8 @@ data class ScheduledUiState(
 data class JobEditor(
     /** Null for a new job. */
     val jobId: String? = null,
+    /** The profile whose store that job is in: a copy of it in another's has the same id. */
+    val profile: String? = null,
     val deliver: String = LOCAL_DELIVERY.id,
     /** The model its runs use, and its provider; null runs them on the profile's default. */
     val model: String? = null,
@@ -124,8 +126,9 @@ class ScheduledViewModel(
     /** Counts the changes made here, so a list asked for before one can't undo it on screen. */
     private var changesHere = 0
 
-    /** Counts the reads that bring jobs, and which of them brought the open job, so an older list can't undo that. */
+    /** Counts the reads that bring jobs, and which of them brought the list and the open job, so an older one can't undo a newer. */
     private var jobsAsked = 0
+    private var listAsked = 0
     private var openJobAsked = 0
 
     /** Counts the times the form opened or closed, so a save that outlives its form can tell. */
@@ -178,6 +181,7 @@ class ScheduledViewModel(
             jobReads.now()
             return true
         }
+        if (result is ApiResult.Success) listAsked = asked
         _state.update { state ->
             when (result) {
                 is ApiResult.Success -> state.copy(
@@ -245,6 +249,7 @@ class ScheduledViewModel(
         // A provider or endpoint without a model still pins the job's runs, so the form shows it and can clear it.
         val editor = JobEditor(
             jobId = job.id,
+            profile = job.profile,
             deliver = job.deliver ?: LOCAL_DELIVERY.id,
             model = job.model.orNone(),
             provider = job.provider.orNone(),
@@ -324,7 +329,7 @@ class ScheduledViewModel(
         val url = gateway?.gatewayUrl ?: return
         val editor = _state.value.editor ?: return
         if (editor.saving) return
-        val existing = editor.jobId?.let { id -> _state.value.jobs.firstOrNull { it.id == id } }
+        val existing = editor.jobId?.let { id -> _state.value.jobs.firstOrNull { it.id == id && it.isInStoreOf(editor.profile) } }
         val title = name.text.toString().trim()
         // Whose routine it is, when it's one: kept from the job, or this page's bot for a new one.
         val routineOf = existing?.let { Routines.taggedBot(it.name) } ?: owner?.profile?.takeIf { existing == null }
@@ -524,10 +529,16 @@ class ScheduledViewModel(
         val changesBefore = changesHere
         val asked = ++jobsAsked
         val job = api.job(of.gateway.gatewayUrl, jobId, profile).withProfile(profile)
-        // Without an answer the job is as the list has it, which is read again soon anyway.
-        if (job is ApiResult.Success && bound.value == of && changesHere == changesBefore) {
+        // Without an answer the job is as the list has it, which is read again soon anyway; as it is with a newer list.
+        if (job !is ApiResult.Success || bound.value != of || changesHere != changesBefore || listAsked > asked) return true
+        if (job.value.isInStoreOf(profile) && (of.owner == null || job.value.isRoutineOf(of.owner.profile))) {
             openJobAsked = asked
             _state.update { it.copy(jobs = it.jobs.replacing(job.value)) }
+        } else if (_state.value.jobs.any { it.id == jobId }) {
+            // The id is another's by now (the job went to another bot, or only a copy in another store is left): the one
+            // shown here is gone, and nothing done to it may reach that one.
+            _state.update { state -> state.copy(jobs = state.jobs.filterNot { it.id == jobId }) }
+            jobReads.now()
         }
         return true
     }
@@ -551,6 +562,10 @@ class ScheduledViewModel(
         const val OPEN_JOB_EVERY_MS = 5_000L
     }
 }
+
+/** Whether the job may be in [profile]'s store; an older gateway doesn't say whose it is in. */
+private fun CronJob.isInStoreOf(profile: String?): Boolean =
+    this.profile == null || profile == null || this.profile.equals(profile, ignoreCase = true)
 
 /** The list with [job] in the place of what it had of it. */
 private fun List<CronJob>.replacing(job: CronJob?): List<CronJob> = if (job == null) this else map { if (it.id == job.id) job else it }
