@@ -331,7 +331,7 @@ class OtherChatsViewModel(
         viewModelScope.launch {
             chatShown.flatMapLatest { shown ->
                 if (!shown) return@flatMapLatest emptyFlow()
-                val chats = sessions.checkedChats(recentRows)
+                val chats = sessions.checkedChats(recentRows, running)
                 val listed = combine(chats, waiting, running, requestsByChat) { (rows, unread, pending), waiting, running, requests ->
                     Listed(
                         rows.map { s ->
