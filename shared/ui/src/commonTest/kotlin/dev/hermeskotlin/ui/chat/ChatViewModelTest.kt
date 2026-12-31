@@ -5,6 +5,7 @@ import dev.hermeskotlin.core.bots.BotsApi
 import dev.hermeskotlin.core.auth.AuthApi
 import dev.hermeskotlin.core.auth.PersistentCookiesStorage
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
+import androidx.compose.runtime.snapshots.Snapshot
 import dev.hermeskotlin.core.chat.ChatHost
 import dev.hermeskotlin.core.chat.ChatMessage
 import dev.hermeskotlin.core.chat.SendCheck
@@ -56,6 +57,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.receiveAsFlow
@@ -2419,5 +2421,272 @@ class ChatViewModelTest {
         assertEquals("live-1#3", tracker.scopeFor(streaming = true, hasGatewayImage = true, mentions = 3, completedTools = 3))
         // Turn completion settles deterministically on completedTools.
         assertEquals("live-1#3", tracker.scopeFor(streaming = false, hasGatewayImage = true, mentions = 3, completedTools = 3))
+    }
+
+    private fun calls(method: String) = sent.map { Json.parseToJsonElement(it).jsonObject }.filter { it["method"]?.jsonPrimitive?.content == method }
+
+    private suspend fun TestScope.type(vm: ChatViewModel, text: String) {
+        vm.composer.setTextAndPlaceCursorAtEnd(text)
+        Snapshot.sendApplyNotifications()
+        // Longer than the pause the commands wait for.
+        delay(200)
+        runCurrent()
+    }
+
+    private val commands = """{"pairs":[["/research","Look something up"],["/review","Review a change"]]}"""
+
+    @Test
+    fun theCommandsAreAskedForOnceHoweverManyLettersAreTypedMeanwhile() = runTest(dispatcher) {
+        val (vm, _) = viewModel {
+            when (it) {
+                "session.resume" -> """{"session_id":"rt","running":false}"""
+                "commands.catalog" -> ReadyGateway.HOLD
+                "complete.slash" -> """{"items":[{"text":"/research","kind":"skill"}],"replace_from":1}"""
+                else -> null
+            }
+        }
+        connection.start(gateway.gatewayUrl)
+        connection.state.first { it is ConnectionState.Connected }
+        vm.open(ChatTarget(gateway, "s1", "Chat"))
+        runCurrent()
+        backgroundScope.launch { vm.suggestions.collect {} }
+
+        for (typed in listOf("/", "/r", "/re", "/res")) type(vm, typed)
+        val read = calls("commands.catalog").single()
+
+        socket!!.push("""{"jsonrpc":"2.0","id":${read["id"]},"result":$commands}""")
+        runCurrent()
+        assertEquals(listOf("/research"), vm.suggestions.value.map { it.text })
+
+        // Kept for the chat, and read for another, whose folder may bring commands of its own.
+        type(vm, "/rese")
+        assertEquals(1, calls("commands.catalog").size)
+        vm.open(ChatTarget(gateway, "s2", "Other"))
+        runCurrent()
+        type(vm, "/")
+        assertEquals(2, calls("commands.catalog").size)
+    }
+
+    @Test
+    fun commandsThatCouldNotBeReadAreAskedForAgain() = runTest(dispatcher) {
+        val (vm, _) = viewModel {
+            when (it) {
+                "session.resume" -> """{"session_id":"rt","running":false}"""
+                "commands.catalog" -> ReadyGateway.HOLD
+                else -> null
+            }
+        }
+        // Not connected yet, so the first read fails without having left.
+        vm.open(ChatTarget(gateway, "s1", "Chat"))
+        backgroundScope.launch { vm.suggestions.collect {} }
+        type(vm, "/")
+        connection.start(gateway.gatewayUrl)
+        connection.state.first { it is ConnectionState.Connected }
+        runCurrent()
+
+        type(vm, "")
+        type(vm, "/")
+        val failed = calls("commands.catalog").single()
+        socket!!.push("""{"jsonrpc":"2.0","id":${failed["id"]},"error":{"code":5020,"message":"busy"}}""")
+        runCurrent()
+
+        type(vm, "")
+        type(vm, "/")
+        val read = calls("commands.catalog").last()
+        assertEquals(2, calls("commands.catalog").size)
+        socket!!.push("""{"jsonrpc":"2.0","id":${read["id"]},"result":$commands}""")
+        runCurrent()
+        assertEquals(listOf("/research", "/review"), vm.suggestions.value.map { it.text })
+    }
+
+    private fun models(current: String, vararg ids: String) =
+        """{"model":"$current","provider":"acme","providers":[{"slug":"acme","name":"Acme","models":[${ids.joinToString { "\"$it\"" }}],""" +
+            """"capabilities":{${ids.joinToString { "\"$it\":{\"reasoning\":true}" }}}}]}"""
+
+    private fun resumed(model: String) = """{"session_id":"rt","running":false,"info":{"model":"$model","provider":"acme","lazy":true}}"""
+
+    @Test
+    fun theModelsAreReadOncePerProfileNotPerChat() = runTest(dispatcher) {
+        var model = "small"
+        val (vm, _) = viewModel {
+            when (it) {
+                "session.resume" -> resumed(model)
+                "model.options" -> models("small", "small", "large")
+                else -> null
+            }
+        }
+        vm.open(ChatTarget(gateway, "s1", "First", profile = "work"))
+        connection.start(gateway.gatewayUrl)
+        connection.state.first { it is ConnectionState.Connected }
+        vm.picker.first { it.catalog != null && !it.loading }
+        val before = calls("model.options").size
+
+        // Another chat of the profile: its own model, with what it can do, and nothing of the last chat's.
+        model = "large"
+        vm.open(ChatTarget(gateway, "s2", "Second", profile = "work"))
+        assertNull(vm.picker.value.catalog?.currentModel)
+        vm.state.first { it.model == "large" }
+        runCurrent()
+        assertEquals(before, calls("model.options").size)
+        val shown = ModelSelection.of(vm.state.value, vm.picker.value.catalog)
+        assertEquals("large", shown.model)
+        assertEquals(true, shown.option?.reasoning)
+
+        // Another profile has models of its own; back in the first one, its are still here.
+        vm.open(ChatTarget(gateway, "s3", "Third", profile = "home"))
+        runCurrent()
+        assertEquals(before + 1, calls("model.options").size)
+        assertEquals("home", calls("model.options").last()["params"]?.jsonObject?.get("profile")?.jsonPrimitive?.content)
+        vm.open(ChatTarget(gateway, "s1", "First", profile = "work"))
+        runCurrent()
+        assertEquals(before + 1, calls("model.options").size)
+        assertNotNull(vm.picker.value.catalog)
+
+        // A new chat shows the profile's default, which may have changed.
+        vm.open(ChatTarget(gateway, null, null, profile = "work"))
+        runCurrent()
+        assertEquals(before + 2, calls("model.options").size)
+        assertEquals("small", vm.picker.value.catalog?.currentModel)
+
+        // And so does the picker, each time it opens.
+        vm.loadModels(withPrices = true)
+        runCurrent()
+        assertEquals(before + 3, calls("model.options").size)
+    }
+
+    @Test
+    fun modelsStillOnTheirWayDoNotLandInAnotherProfilesChat() = runTest(dispatcher) {
+        val (vm, _) = viewModel {
+            when (it) {
+                "session.resume" -> resumed("large")
+                "model.options" -> ReadyGateway.HOLD
+                else -> null
+            }
+        }
+        connection.start(gateway.gatewayUrl)
+        connection.state.first { it is ConnectionState.Connected }
+        vm.open(ChatTarget(gateway, "s1", "First", profile = "work"))
+        runCurrent()
+        socket!!.push("""{"jsonrpc":"2.0","id":${calls("model.options").last()["id"]},"result":${models("large", "large")}}""")
+        runCurrent()
+        vm.open(ChatTarget(gateway, "s2", "Second", profile = "home"))
+        runCurrent()
+        val home = calls("model.options").last()
+
+        // Back before the other profile's answer came: it's dropped, and nothing seems to load still.
+        vm.open(ChatTarget(gateway, "s1", "First", profile = "work"))
+        runCurrent()
+        assertEquals(false, vm.picker.value.loading)
+        socket!!.push("""{"jsonrpc":"2.0","id":${home["id"]},"result":${models("other", "other")}}""")
+        runCurrent()
+        assertEquals(listOf("large"), vm.picker.value.catalog?.providers?.single()?.models?.map { it.id })
+    }
+
+    @Test
+    fun aNewConnectionReadsTheModelsAfresh() = runTest(dispatcher) {
+        val (vm, _) = viewModel {
+            when (it) {
+                "session.resume" -> resumed("small")
+                "model.options" -> models("small", "small")
+                else -> null
+            }
+        }
+        connection.start(gateway.gatewayUrl)
+        connection.state.first { it is ConnectionState.Connected }
+        vm.open(ChatTarget(gateway, "s1", "First"))
+        vm.picker.first { it.catalog != null && !it.loading }
+        val before = calls("model.options").size
+
+        val old = socket
+        socket!!.close(1001, "restarting")
+        while (socket === old) delay(100)
+        connection.state.first { it is ConnectionState.Connected }
+        vm.open(ChatTarget(gateway, "s2", "Second"))
+        runCurrent()
+
+        assertEquals(before + 1, calls("model.options").size)
+    }
+
+    @Test
+    fun aModelAddedSinceIsReadWhenAChatRunsOnIt() = runTest(dispatcher) {
+        var model = "small"
+        var offered = arrayOf("small")
+        val (vm, _) = viewModel {
+            when (it) {
+                "session.resume" -> resumed(model)
+                "model.options" -> models("small", *offered)
+                else -> null
+            }
+        }
+        vm.open(ChatTarget(gateway, "s1", "First"))
+        connection.start(gateway.gatewayUrl)
+        connection.state.first { it is ConnectionState.Connected }
+        vm.picker.first { it.catalog != null && !it.loading }
+        val before = calls("model.options").size
+
+        model = "brand-new"
+        offered = arrayOf("small", "brand-new")
+        vm.open(ChatTarget(gateway, "s2", "Second"))
+        vm.state.first { it.model == "brand-new" }
+        runCurrent()
+        assertEquals(before + 1, calls("model.options").size)
+        assertNotNull(ModelSelection.of(vm.state.value, vm.picker.value.catalog).option)
+
+        // One the gateway doesn't offer at all is looked for once, not over and over.
+        model = "gone"
+        vm.open(ChatTarget(gateway, "s3", "Third"))
+        vm.state.first { it.model == "gone" }
+        runCurrent()
+        assertEquals(before + 2, calls("model.options").size)
+    }
+
+    @Test
+    fun aChatWithoutAModelOfItsOwnShowsTheDefault() = runTest(dispatcher) {
+        var info = resumed("small")
+        val (vm, _) = viewModel {
+            when (it) {
+                "session.resume" -> info
+                "model.options" -> models("small", "small", "large")
+                else -> null
+            }
+        }
+        connection.start(gateway.gatewayUrl)
+        connection.state.first { it is ConnectionState.Connected }
+        vm.open(ChatTarget(gateway, "s1", "First"))
+        vm.picker.first { it.catalog != null && !it.loading }
+
+        info = """{"session_id":"rt2","running":false}"""
+        vm.open(ChatTarget(gateway, "s2", "Second"))
+        vm.state.first { it.runtimeSessionId == "rt2" }
+        runCurrent()
+
+        assertEquals("small", ModelSelection.of(vm.state.value, vm.picker.value.catalog).model)
+    }
+
+    @Test
+    fun modelsStillOnTheirWayAreNotAskedForAgainByTheNextChat() = runTest(dispatcher) {
+        val (vm, _) = viewModel {
+            when (it) {
+                "session.resume" -> resumed("large")
+                "model.options" -> ReadyGateway.HOLD
+                else -> null
+            }
+        }
+        connection.start(gateway.gatewayUrl)
+        connection.state.first { it is ConnectionState.Connected }
+        vm.open(ChatTarget(gateway, "s1", "First", profile = "work"))
+        runCurrent()
+        val asked = calls("model.options")
+
+        vm.open(ChatTarget(gateway, "s2", "Second", profile = "work"))
+        runCurrent()
+        assertEquals(asked.size, calls("model.options").size)
+
+        // It marks what the first chat was on, so not the second one's.
+        socket!!.push("""{"jsonrpc":"2.0","id":${asked.last()["id"]},"result":${models("small", "small", "large")}}""")
+        runCurrent()
+        val catalog = assertNotNull(vm.picker.value.catalog)
+        assertNull(catalog.currentModel)
+        assertEquals(listOf("small", "large"), catalog.providers.single().models.map { it.id })
     }
 }

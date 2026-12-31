@@ -77,6 +77,7 @@ import dev.hermeskotlin.core.voice.DeviceLock
 import dev.hermeskotlin.ui.voice.VoiceController
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import dev.hermeskotlin.core.slash.SlashApi
 import dev.hermeskotlin.core.slash.SlashCatalog
 import dev.hermeskotlin.core.slash.SlashCommand
@@ -580,9 +581,13 @@ class ChatViewModel(
     private val shown = MutableStateFlow(true)
     internal val screenShown: StateFlow<Boolean> = shown.asStateFlow()
 
-    /** The commands and skills of the open chat's profile; fetched once per chat, on the first `/`. */
-    private var catalog: SlashCatalog? = null
-    private var catalogFor: ChatTarget? = null
+    private class CatalogRead(val chat: ChatTarget, val answer: Deferred<SlashCatalog?>)
+
+    /**
+     * The commands and skills of the open chat's profile; fetched once per chat, on the first `/`. The read is its own
+     * job, so the letters typed while it's on its way wait for the one answer.
+     */
+    private var catalogRead: CatalogRead? = null
 
     /** Rows for the `/` list above the composer; empty hides it. */
     val suggestions: StateFlow<List<SlashSuggestion>> = snapshotFlow { composer.text.toString() }
@@ -597,10 +602,16 @@ class ChatViewModel(
         viewModelScope.launch {
             connection.state.collect {
                 if (it !is ConnectionState.Connected) return@collect
+                if (modelsReadOver !== it.client) modelsRead.clear()
+                modelsReadOver = it.client
                 if (_picker.value.catalog == null) loadModels()
                 // Another client may have changed the pet while this one was away.
                 target?.let { open -> pets.bind(open.profile) }
             }
+        }
+        viewModelScope.launch {
+            combine(state.map { Triple(it.runtimeSessionId, it.provider, it.model) }.distinctUntilChanged(), _picker) { _, _ -> }
+                .collect { if (keptModelsFallShort()) loadModels() }
         }
         viewModelScope.launch {
             state
@@ -837,10 +848,9 @@ class ChatViewModel(
         target.draft?.let(::takeDraft)
         if (target.storedSessionId == null) viewModelScope.launch { lastChats.set(target.gateway.gatewayUrl, null, target.profile) }
         bind(target)
-        // The catalog marks the previous chat's model; a new chat must show the profile default instead.
-        _picker.update { it.copy(catalog = null, confirm = null) }
+        val needsModels = !keepsModels(target)
         if (connectionState.value is ConnectionState.Connected) {
-            loadModels()
+            if (needsModels) loadModels()
             pets.bind(target.profile)
         }
         // After the new chat's session is bound: the call belongs to it.
@@ -982,6 +992,49 @@ class ChatViewModel(
         usage.load(target.gateway.gatewayUrl, state.value.storedSessionId, target.profile, session.value)
     }
 
+    /** The catalogs read over [modelsReadOver], by gateway and profile, with no chat's model marked. */
+    private val modelsRead = mutableMapOf<Pair<GatewayUrl, String?>, ModelCatalog>()
+
+    /** The connection [modelsRead] came over: a new one, perhaps to an updated gateway, starts over. */
+    private var modelsReadOver: Any? = null
+
+    /** What [loadJob] reads the catalog of. */
+    private var modelsLoading: Pair<GatewayUrl, String?>? = null
+
+    /** The picker's catalog was read for an earlier chat ([keepsModels]). */
+    private var modelsKept = false
+
+    /**
+     * Shows [target], just opened, the models an earlier chat of its profile read, or is reading; false when they must
+     * be read. A stored chat brings its own model, so out of the catalog it only needs what that model can do, which is
+     * the same all over the profile; the picker reads again when it opens. A new chat shows the profile's default,
+     * which may have changed since.
+     */
+    private fun keepsModels(target: ChatTarget): Boolean {
+        val profile = target.gateway.gatewayUrl to target.profile
+        val loading = loadJob?.isActive == true && modelsLoading == profile
+        // One for another profile must not land in this chat's picker.
+        if (!loading) loadJob?.cancel()
+        val read = modelsRead[profile].takeIf { target.storedSessionId != null }
+        val kept = target.storedSessionId != null && (read != null || loading)
+        modelsKept = kept
+        // Never the previous chat's own: that one marks its model, and this chat must not show it.
+        _picker.update { it.copy(catalog = read, loading = loading && it.loading, error = null, confirm = null) }
+        return kept
+    }
+
+    /**
+     * The open chat runs on a model that isn't in the catalog kept from another chat, so it was added since; or the
+     * gateway named none for it, so it shows the default. Asked of the chat itself: [state] can still be the last one's.
+     */
+    private fun keptModelsFallShort(): Boolean {
+        val catalog = _picker.value.takeIf { modelsKept && !it.loading }?.catalog ?: return false
+        val chat = session.value?.state?.value ?: return false
+        return if (chat.model == null) chat.runtimeSessionId != null else catalog.find(chat.provider, chat.model) == null
+    }
+
+    private fun ModelCatalog.unmarked() = copy(currentModel = null, currentProvider = null)
+
     /**
      * Refreshes the catalog for the open chat (its current model marked). [withPrices] (when the picker opens) also
      * fetches prices the gateway left out, a few seconds later; see [ModelsApi.missingPrices].
@@ -989,23 +1042,33 @@ class ChatViewModel(
     fun loadModels(withPrices: Boolean = false) {
         // A load still running belongs to whatever chat was open when it started.
         loadJob?.cancel()
+        val chat = session.value
+        val profile = target?.profile
+        val of = target?.let { it.gateway.gatewayUrl to it.profile }
+        modelsLoading = of
+        modelsKept = false
         _picker.update { it.copy(loading = true, error = null) }
         loadJob = viewModelScope.launch {
             try {
                 // Without a live session the catalog marks the default of the chat's profile.
-                val runtimeSessionId = session.value?.state?.value?.runtimeSessionId
-                val catalog = models.options(runtimeSessionId, target?.profile)
-                _picker.update { it.copy(catalog = catalog, loading = false) }
+                val runtimeSessionId = chat?.state?.value?.runtimeSessionId
+                val catalog = models.options(runtimeSessionId, profile)
+                if (of != null) modelsRead[of] = catalog.unmarked()
+                // Another chat of the profile may be open by now, which took the read over.
+                _picker.update { it.copy(catalog = if (session.value === chat) catalog else catalog.unmarked(), loading = false) }
                 if (!withPrices) return@launch
                 // Prices the gateway left out follow a few seconds later; the list works without them.
                 val prices = try {
-                    models.missingPrices(catalog, runtimeSessionId, target?.profile)
+                    models.missingPrices(catalog, runtimeSessionId, profile)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
                     null
                 }
-                prices?.let { found -> _picker.update { it.copy(catalog = it.catalog?.withPrices(found)) } }
+                prices?.let { found ->
+                    if (of != null) modelsRead[of] = catalog.unmarked().withPrices(found)
+                    _picker.update { it.copy(catalog = it.catalog?.withPrices(found)) }
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -1305,18 +1368,23 @@ class ChatViewModel(
     }
 
     private suspend fun catalog(): SlashCatalog? {
-        val target = target ?: return null
-        if (catalogFor == target) catalog?.let { return it }
-        return try {
-            slashApi.catalog(session.value?.state?.value?.runtimeSessionId, target.profile).also {
-                catalog = it
-                catalogFor = target
-            }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            null
-        }
+        val chat = target?.sameChatIdentity() ?: return null
+        val read = catalogRead?.takeIf { it.chat == chat } ?: CatalogRead(
+            chat,
+            // Lazy, so a read that fails at once does so after it was kept, not before.
+            viewModelScope.async(start = CoroutineStart.LAZY) {
+                try {
+                    slashApi.catalog(session.value?.state?.value?.runtimeSessionId, chat.profile)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    // The next letter asks again.
+                    if (catalogRead?.chat == chat) catalogRead = null
+                    null
+                }
+            },
+        ).also { catalogRead = it }
+        return read.answer.await()
     }
 
     /** The thread whose chat is open, when the chat is one and is in the profile the threads were read for. */
