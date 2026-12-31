@@ -385,33 +385,44 @@ if (System.getProperty("os.name").startsWith("Mac")) {
                     if (updated != xml) jpackageXml.writeText(updated)
                 }
 
+                // On x86_64 unsigned builds, Compose's NoCertificateSigner strips signatures from Contents/Home
+                // without ad-hoc re-signing them; include Contents/Home so every runtime binary is consistently signed.
+                val rootsToSign = if (!useCert && System.getProperty("os.arch") != "aarch64") {
+                    listOf(destFrameworks, runtimeDir.resolve("Contents/Home"))
+                } else {
+                    listOf(destFrameworks)
+                }
+
                 val machOFiles = mutableListOf<Pair<File, Int>>()
                 val nestedBundles = mutableListOf<File>()
-                Files.walkFileTree(
-                    destFrameworks.toPath(),
-                    object : SimpleFileVisitor<Path>() {
-                        override fun preVisitDirectory(dir: Path, attrs: BasicFileAttributes): FileVisitResult {
-                            if (attrs.isSymbolicLink) return FileVisitResult.SKIP_SUBTREE
-                            val file = dir.toFile()
-                            if (!file.canWrite()) file.setWritable(true, true)
-                            val name = file.name
-                            if (dir != destFrameworks.toPath() &&
-                                (name.endsWith(".framework") || name.endsWith(".app") || name.endsWith(".xpc"))
-                            ) {
-                                nestedBundles += file
+                rootsToSign.filter { it.isDirectory }.forEach { rootDirToSign ->
+                    val rootPath = rootDirToSign.toPath()
+                    Files.walkFileTree(
+                        rootPath,
+                        object : SimpleFileVisitor<Path>() {
+                            override fun preVisitDirectory(dir: Path, attrs: BasicFileAttributes): FileVisitResult {
+                                if (attrs.isSymbolicLink) return FileVisitResult.SKIP_SUBTREE
+                                val file = dir.toFile()
+                                if (!file.canWrite()) file.setWritable(true, true)
+                                val name = file.name
+                                if (dir != rootPath &&
+                                    (name.endsWith(".framework") || name.endsWith(".app") || name.endsWith(".xpc"))
+                                ) {
+                                    nestedBundles += file
+                                }
+                                return FileVisitResult.CONTINUE
                             }
-                            return FileVisitResult.CONTINUE
-                        }
 
-                        override fun visitFile(path: Path, attrs: BasicFileAttributes): FileVisitResult {
-                            if (attrs.isSymbolicLink || !attrs.isRegularFile) return FileVisitResult.CONTINUE
-                            val file = path.toFile()
-                            if (!file.canWrite()) file.setWritable(true, true)
-                            machOKind(file)?.let { kind -> machOFiles += file to kind }
-                            return FileVisitResult.CONTINUE
-                        }
-                    },
-                )
+                            override fun visitFile(path: Path, attrs: BasicFileAttributes): FileVisitResult {
+                                if (attrs.isSymbolicLink || !attrs.isRegularFile) return FileVisitResult.CONTINUE
+                                val file = path.toFile()
+                                if (!file.canWrite()) file.setWritable(true, true)
+                                machOKind(file)?.let { kind -> machOFiles += file to kind }
+                                return FileVisitResult.CONTINUE
+                            }
+                        },
+                    )
+                }
 
                 // Exclude each nested bundle's own CFBundleExecutable from the bare-file pass so signing a bundle's
                 // main executable never signs an outer bundle before its inner frameworks and helpers are signed.
