@@ -356,6 +356,26 @@ class ScheduledViewModelTest {
     }
 
     @Test
+    fun aNewConnectionDoesNotWaitForAReadStuckOnTheLostOne() = runTest(dispatcher) {
+        var stuck = false
+        val vm = viewModel(connected = true) { jobsBody.also { if (stuck) delay(29_000) } }
+        vm.bind(gateway)
+        vm.awaitLoaded()
+        stuck = true
+        vm.refresh()
+        delay(1_000)
+
+        stuck = false
+        jobsBody = "[]"
+        connect()
+        delay(1_000)
+        assertTrue(vm.state.value.jobs.isEmpty())
+        // The stuck one doesn't bring its old list later.
+        delay(60_000)
+        assertTrue(vm.state.value.jobs.isEmpty())
+    }
+
+    @Test
     fun aListAskedForBeforeADeleteDoesNotBringTheJobBack() = runTest(dispatcher) {
         var slow = false
         val vm = viewModel { jobsBody.also { if (slow) delay(5_000) } }

@@ -5,9 +5,12 @@ import dev.hermeskotlin.core.connection.GatewayConnection
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.runningReduce
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -40,17 +43,15 @@ internal class Rereads(
 
     /** Reads it now and then as needed, until cancelled. [read] says whether it got an answer; without one it's called again. */
     suspend fun follow(read: suspend () -> Boolean): Unit = coroutineScope {
-        now()
-        var link = client()
-        launch {
-            connection.state.map { client() }.collect {
-                if (it == null || it === link) return@collect
-                link = it
-                now()
-            }
-        }
         // Back on screen, what it missed isn't kept waiting.
         launch { onScreen.collect { shown -> if (shown) due.update { if (it == Due.Soon) Due.Now else it } } }
+        // A new connection doesn't wait for a read stuck on the lost one, nor for the pause after its failures.
+        connection.state.map { client() }.runningReduce { last, now -> now ?: last }.distinctUntilChanged()
+            .collectLatest { keepRead(read) }
+    }
+
+    private suspend fun keepRead(read: suspend () -> Boolean) {
+        now()
         var retryMs = RETRY_MS
         while (true) {
             combine(due, onScreen) { due, shown -> shown && due != Due.No }.first { it }
