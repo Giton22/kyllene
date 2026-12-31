@@ -12,6 +12,7 @@ import dev.hermeskotlin.core.chat.DraftStore
 import dev.hermeskotlin.core.chat.LastChatStore
 import dev.hermeskotlin.core.sessions.ActiveSessions
 import dev.hermeskotlin.core.sessions.CaughtUp
+import dev.hermeskotlin.core.sessions.LaunchProfile
 import dev.hermeskotlin.core.sessions.SeenStore
 import dev.hermeskotlin.core.connection.GatewayConnection
 import dev.hermeskotlin.core.rpc.RpcTransport
@@ -44,13 +45,16 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
+import kotlinx.io.IOException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
@@ -193,7 +197,159 @@ class SessionsViewModelTest {
             cache,
             MediaApi(client),
             listPrefs = listPrefs,
+            launchProfile = LaunchProfile(ProfilesApi(client)),
         )
+    }
+
+    /** Pushes a change every 2 s for a minute, as a gateway with a working agent does. */
+    private suspend fun TestScope.aMinuteOfChanges(socket: LiveGateway, payload: String = "{}") = repeat(30) {
+        socket.pushEvent("sessions.changed", payload)
+        advanceTimeBy(2_000)
+    }
+
+    @Test
+    fun aRunOfChangesReadsTheListAtASteadyPaceAndTheLastOneIsRead() = runTest(dispatcher) {
+        val socket = LiveGateway(emptyMap())
+        val reads = mutableListOf<Int>()
+        var title = "Old"
+        val vm = viewModel(socket = socket, listLimits = reads, rowsNow = { """{"id":"a","title":"$title"}""" })
+        vm.bind(gateway)
+        vm.awaitLoaded()
+        vm.setVisible(true)
+        advanceTimeBy(20_000)
+
+        reads.clear()
+        // The first change of a run shows at once.
+        title = "First"
+        socket.pushEvent("sessions.changed")
+        advanceTimeBy(500)
+        assertEquals("First", vm.state.value.sessions.single().title)
+        aMinuteOfChanges(socket)
+        assertTrue(reads.size in 10..13, "open: ${reads.size} reads in a minute")
+        title = "Last"
+        socket.pushEvent("sessions.changed")
+        advanceTimeBy(5_500)
+        assertEquals("Last", vm.state.value.sessions.single().title)
+
+        vm.setVisible(false)
+        advanceTimeBy(20_000)
+        reads.clear()
+        aMinuteOfChanges(socket)
+        assertTrue(reads.size in 5..7, "closed: ${reads.size} reads in a minute")
+    }
+
+    @Test
+    fun aChangeWhileTheListIsBeingReadWaitsForItInsteadOfStartingItOver() = runTest(dispatcher) {
+        val socket = LiveGateway(emptyMap())
+        val reads = mutableListOf<Int>()
+        var slow = false
+        var asked = 0
+        // A link on which a page takes longer than the next change.
+        val vm = viewModel(
+            socket = socket, listLimits = reads, beforeList = { if (slow) { asked++; delay(7_000) } },
+            rowsNow = { """{"id":"a","title":"Read ${reads.size}"}""" },
+        )
+        vm.bind(gateway)
+        vm.awaitLoaded()
+        vm.setVisible(true)
+        advanceTimeBy(20_000)
+
+        reads.clear()
+        slow = true
+        aMinuteOfChanges(socket)
+        assertTrue(reads.size >= 4, "only ${reads.size} of $asked reads came through")
+        assertTrue(asked - reads.size <= 1, "$asked asked, ${reads.size} finished")
+    }
+
+    @Test
+    fun aChangeDuringTheUsersOwnRefreshDoesNotStartItOver() = runTest(dispatcher) {
+        val socket = LiveGateway(emptyMap())
+        var slow = false
+        var title = "Old"
+        val vm = viewModel(socket = socket, beforeList = { if (slow) delay(7_000) }, rowsNow = { """{"id":"a","title":"$title"}""" })
+        vm.bind(gateway)
+        vm.awaitLoaded()
+        vm.setVisible(true)
+        advanceTimeBy(20_000)
+
+        slow = true
+        title = "New"
+        vm.refresh()
+        advanceTimeBy(1_000)
+        socket.pushEvent("sessions.changed")
+        // The refresh was asked 7.5 s ago; started over at the change, it would still be out.
+        advanceTimeBy(6_500)
+        assertEquals("New", vm.state.value.sessions.single().title)
+    }
+
+    @Test
+    fun outOfSightTheListWaitsForTheUserToComeBack() = runTest(dispatcher) {
+        val socket = LiveGateway(emptyMap())
+        val reads = mutableListOf<Int>()
+        lateinit var connection: GatewayConnection
+        val vm = viewModel(socket = socket, listLimits = reads, onConnection = { connection = it })
+        vm.bind(gateway)
+        vm.awaitLoaded()
+        advanceTimeBy(20_000)
+
+        connection.setIdle(true)
+        reads.clear()
+        aMinuteOfChanges(socket)
+        assertEquals(0, reads.size)
+        connection.setIdle(false)
+        advanceTimeBy(1_000)
+        assertEquals(1, reads.size)
+    }
+
+    @Test
+    fun aChangeInAnotherProfileDoesNotReadThisOnesList() = runTest(dispatcher) {
+        val socket = LiveGateway(emptyMap())
+        val reads = mutableListOf<Int>()
+        val vm = viewModel(socket = socket, listLimits = reads)
+        // The launch profile, which the gateway calls "default".
+        vm.bind(gateway)
+        vm.awaitLoaded()
+        advanceTimeBy(20_000)
+        reads.clear()
+        aMinuteOfChanges(socket, """{"profiles":["work"]}""")
+        assertEquals(0, reads.size)
+        socket.pushEvent("sessions.changed", """{"profiles":["default","work"]}""")
+        advanceTimeBy(500)
+        assertEquals(1, reads.size)
+
+        vm.bind(gateway, profile = "work")
+        vm.awaitLoaded()
+        advanceTimeBy(20_000)
+        reads.clear()
+        socket.pushEvent("sessions.changed", """{"profiles":["default"]}""")
+        advanceTimeBy(15_000)
+        assertEquals(0, reads.size)
+        socket.pushEvent("sessions.changed", """{"profiles":["work"]}""")
+        advanceTimeBy(500)
+        assertEquals(1, reads.size)
+    }
+
+    @Test
+    fun aChangeWhoseReadWasLostIsReadOnceTheListAnswers() = runTest(dispatcher) {
+        val socket = LiveGateway(emptyMap())
+        var lost = false
+        var title = "Old"
+        val vm = viewModel(
+            socket = socket, rowsNow = { """{"id":"a","title":"$title"}""" },
+            beforeList = { if (lost) throw IOException("no route") },
+        )
+        vm.bind(gateway)
+        vm.awaitLoaded()
+        advanceTimeBy(20_000)
+
+        lost = true
+        title = "New"
+        socket.pushEvent("sessions.changed")
+        advanceTimeBy(1_000)
+        assertEquals("Old", vm.state.value.sessions.single().title)
+        lost = false
+        advanceTimeBy(11_000)
+        assertEquals("New", vm.state.value.sessions.single().title)
     }
 
     @Test
@@ -350,8 +506,8 @@ class SessionsViewModelTest {
             inbound.close()
         }
 
-        fun pushEvent(type: String) {
-            inbound.trySend("""{"jsonrpc":"2.0","method":"event","params":{"type":"$type","payload":{}}}""")
+        fun pushEvent(type: String, payload: String = "{}") {
+            inbound.trySend("""{"jsonrpc":"2.0","method":"event","params":{"type":"$type","payload":$payload}}""")
         }
     }
 

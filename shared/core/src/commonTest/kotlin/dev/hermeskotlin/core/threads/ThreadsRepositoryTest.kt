@@ -45,6 +45,7 @@ class ThreadsRepositoryTest {
         /** Answers every other socket call; null falls through to the defaults. */
         rpc: (FakeGateway.Call) -> String? = { null },
         startInstruction: String? = null,
+        clock: () -> Long = { 1_000_000 },
     ): ThreadsRepository {
         val gateway = FakeGateway(scope, reconnects = false)
         gateway.answer = { call ->
@@ -79,7 +80,7 @@ class ThreadsRepositoryTest {
             }
         }
         val connection = gateway.start()
-        return ThreadsRepository(ThreadsApi(connection), SessionsApi(gateway.client), ProfilesApi(gateway.client), lastChats, { startInstruction }) { seconds ->
+        return ThreadsRepository(ThreadsApi(connection), SessionsApi(gateway.client), ProfilesApi(gateway.client), lastChats, { startInstruction }, clock) { seconds ->
             if (seconds) "2026-10-13 09:30:15" else "2026-10-13 09:30"
         }.also { it.bind(URL, "work") }
     }
@@ -92,6 +93,29 @@ class ThreadsRepositoryTest {
         repo.refresh(force = true)
         assertEquals(listOf("Misc", "Work"), repo.threads.value.map { it.name })
         assertEquals("/srv/work", repo.threads.value[1].cwd)
+    }
+
+    @Test
+    fun theThreadsAreReadAgainOnlyWhileTheyShowAndNotAtEachListRead() = runTest {
+        var now = 1_000_000L
+        val repo = repository(backgroundScope, clock = { now })
+        fun reads() = sent.count { it == "profiles.list" }
+        // The open chat needs them too, so the first read doesn't wait for the list to open.
+        repo.refresh(shown = false)
+        assertEquals(1, reads())
+        assertEquals(listOf("Misc", "Work"), repo.threads.value.map { it.name })
+
+        now += 60_000
+        repo.refresh(shown = false)
+        assertEquals(1, reads())
+        repo.refresh(shown = true)
+        assertEquals(2, reads())
+        now += 20_000
+        repo.refresh(shown = true)
+        assertEquals(2, reads())
+        now += 10_000
+        repo.refresh(shown = true)
+        assertEquals(3, reads())
     }
 
     @Test

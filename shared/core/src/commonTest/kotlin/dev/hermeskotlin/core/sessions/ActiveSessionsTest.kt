@@ -2,8 +2,10 @@ package dev.hermeskotlin.core.sessions
 
 import dev.hermeskotlin.core.connection.ConnectionState
 import dev.hermeskotlin.core.profiles.ProfileStore
+import dev.hermeskotlin.core.profiles.ProfilesApi
 import dev.hermeskotlin.core.rpc.FakeGateway
 import dev.hermeskotlin.core.rpc.event
+import dev.hermeskotlin.core.rpc.json
 import dev.hermeskotlin.core.storage.InMemoryKeyValueStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.first
@@ -356,5 +358,149 @@ class ActiveSessionsTest {
         advanceTimeBy(10_001)
         runCurrent()
         assertEquals(beforeWake + 2, gateway.asked)
+    }
+
+    /** A session-authority gateway that notes when each profile was asked for ([asks], by profile). */
+    private class Authority(scope: CoroutineScope, private val now: () -> Long) {
+        val asks = mutableListOf<Pair<String?, Long>>()
+        val answers = mutableMapOf<String?, String>()
+        val fake = FakeGateway(scope).apply {
+            ready = { """{"jsonrpc":"2.0","method":"event","params":{"type":"gateway.ready","payload":{"session_authority":true}}}""" }
+            answer = { call ->
+                if (call.method == "session.active_list") {
+                    asks += call.param("profile") to now()
+                    answers[call.param("profile")] ?: """{"sessions":[]}"""
+                } else "{}"
+            }
+            http = { json("""{"active":"default","current":"home"}""") }
+        }
+
+        fun count(profile: String?) = asks.count { it.first == profile }
+        fun changed(vararg profiles: String) = fake.socket.push(
+            event("sessions.changed", payload = if (profiles.isEmpty()) "{}" else """{"profiles":[${profiles.joinToString(",") { "\"$it\"" }}]}"""),
+        )
+    }
+
+    private suspend fun TestScope.authority() = Authority(backgroundScope) { testScheduler.currentTime }.also { it.fake.start() }
+
+    private fun TestScope.follow(gateway: Authority): ActiveSessions {
+        val active = ActiveSessions(
+            gateway.fake.connection, backgroundScope, clock = { testScheduler.currentTime + 1 },
+            launchProfile = LaunchProfile(ProfilesApi(gateway.fake.client)),
+        )
+        backgroundScope.launch { active.live.collect {} }
+        return active
+    }
+
+    @Test
+    fun aRefusedProfileIsNotAskedForAgainWithEveryPoll() = runTest {
+        val gateway = authority()
+        gateway.answers["gone"] = "error:4001:profile_mismatch"
+        val active = follow(gateway)
+        active.watchProfiles(this, setOf("work", "gone"))
+        advanceTimeBy(100_000)
+        assertEquals(1, gateway.count("gone"))
+        assertTrue(gateway.count("work") >= 9, "work asked ${gateway.count("work")} times")
+
+        // It can be served later, so it isn't given up on.
+        gateway.answers["gone"] = """{"sessions":[${row("back", "working")}]}"""
+        advanceTimeBy(30_000)
+        assertEquals(LiveStatus.Working, active.live.value.statuses["back"])
+
+        // A new socket may be another gateway process: asked at once.
+        gateway.answers["gone"] = "error:4001:profile_mismatch"
+        advanceTimeBy(20_000)
+        val before = gateway.count("gone")
+        gateway.fake.socket.serverClose(1006, "gone")
+        advanceTimeBy(5_000)
+        assertEquals(before + 1, gateway.count("gone"))
+    }
+
+    @Test
+    fun theLaunchProfileIsNotAskedForByItsNameToo() = runTest {
+        val gateway = authority()
+        val home = """{"sessions":[${row("home-1", "working")}]}"""
+        gateway.answers[null] = home
+        gateway.answers["home"] = home
+        val active = follow(gateway)
+        active.watchProfiles(this, setOf("home", "work"))
+        advanceTimeBy(60_500)
+        // Once, before its name was known.
+        assertTrue(gateway.count("home") <= 1, "asked ${gateway.count("home")} times by name")
+        assertTrue(gateway.count(null) >= 6)
+        val live = active.live.value
+        assertEquals(null, live.rows["home-1"]?.profile)
+        // A chat known to be in it by name is as fresh as the unnamed answer.
+        assertEquals(live.askedAtForSession("other", null), live.askedAtForSession("other", "home"))
+        assertTrue(live.askedAtForSession("other", "home") > 50_000)
+    }
+
+    @Test
+    fun aRunOfChangesAsksAtASteadyPace() = runTest {
+        val gateway = authority()
+        val active = follow(gateway)
+        active.watchProfiles(this, setOf("work"))
+        advanceTimeBy(1_000)
+        val before = gateway.count(null)
+        // A working agent changes its chat every 2 s, for a minute.
+        repeat(30) {
+            gateway.changed()
+            advanceTimeBy(2_000)
+        }
+        val asked = gateway.count(null) - before
+        assertTrue(asked in 10..13, "asked $asked times in a minute")
+        val gaps = gateway.asks.filter { it.first == null }.map { it.second }.zipWithNext { a, b -> b - a }.drop(1)
+        assertTrue(gaps.all { it <= 6_000 }, "the marks fell behind: $gaps")
+    }
+
+    @Test
+    fun aChangeThatNamesItsProfileAsksOnlyForThatOne() = runTest {
+        val gateway = authority()
+        val active = follow(gateway)
+        active.watchProfiles(this, setOf("work", "play"))
+        advanceTimeBy(1_000)
+        gateway.asks.clear()
+        gateway.answers["work"] = """{"sessions":[${row("work-1", "working")}]}"""
+        gateway.changed("work")
+        advanceTimeBy(600)
+        assertEquals(listOf<String?>("work"), gateway.asks.map { it.first })
+        assertEquals(LiveStatus.Working, active.live.value.statuses["work-1"])
+
+        // The launch profile is named by its own name.
+        gateway.asks.clear()
+        gateway.changed("home")
+        advanceTimeBy(600)
+        assertEquals(listOf<String?>(null), gateway.asks.map { it.first })
+    }
+
+    @Test
+    fun aProfileOffScreenIsAskedForLessOftenUntilATurnRunsThere() = runTest {
+        val gateway = authority()
+        val active = follow(gateway)
+        active.watchProfiles(this, setOf("work", "bot"), onScreen = false)
+        advanceTimeBy(1_000)
+        gateway.asks.clear()
+        advanceTimeBy(60_000)
+        assertEquals(6, gateway.count(null))
+        assertEquals(2, gateway.count("bot"))
+
+        // A change that names nobody may be the start of a turn there.
+        gateway.answers["bot"] = """{"sessions":[${row("bot-1", "working")}]}"""
+        gateway.changed()
+        advanceTimeBy(600)
+        assertEquals(LiveStatus.Working, active.live.value.statuses["bot-1"])
+
+        // Its question or its end shows as soon as one in sight would.
+        gateway.asks.clear()
+        advanceTimeBy(60_000)
+        assertEquals(6, gateway.count("bot"))
+        assertEquals(2, gateway.count("work"))
+
+        // On screen again, an answer this old is not good enough.
+        advanceTimeBy(15_000)
+        gateway.asks.clear()
+        active.watchProfiles(this, setOf("work", "bot"), onScreen = true)
+        advanceTimeBy(100)
+        assertEquals(1, gateway.count("work"))
     }
 }

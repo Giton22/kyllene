@@ -37,6 +37,7 @@ class ThreadsRepository(
     private val lastChats: LastChatStore? = null,
     /** What a thread's new chat tells the agent first, out of sight (the app's starting instruction). */
     private val startInstruction: () -> String? = { null },
+    private val clock: () -> Long = { Clock.System.now().toEpochMilliseconds() },
     /** The local date and time an archived thread chat is named with: `yyyy-MM-dd HH:mm`, or with seconds. */
     private val stamp: (withSeconds: Boolean) -> String = { localStamp(Clock.System.now().toEpochMilliseconds(), it) },
 ) {
@@ -60,6 +61,9 @@ class ThreadsRepository(
     /** The profile's own name (`default` for the default one), which its `ui_meta` is written under. */
     private var profileName: String? = null
     private var readAt = 0L
+
+    /** The threads of [scope] have been read once. */
+    private var known = false
     private val writes = Mutex()
 
     /** The threads being started fresh right now. */
@@ -72,6 +76,7 @@ class ThreadsRepository(
         _scope.value = next
         profileName = profile
         readAt = 0
+        known = false
         _threads.value = emptyList()
         _rows.value = emptyList()
     }
@@ -85,12 +90,14 @@ class ThreadsRepository(
     }
 
     /**
-     * Reads the threads again; at most every [READ_EVERY_MS] unless [force]. A failed read keeps what shows. Read
-     * under the write lock, so a read that began before a save can't put the list from before it back.
+     * Reads the threads again; at most every [READ_EVERY_MS] unless [force], and once known only while they are
+     * [shown]. A failed read keeps what shows. Read under the write lock, so a read that began before a save can't
+     * put the list from before it back.
      */
-    suspend fun refresh(force: Boolean = false) {
+    suspend fun refresh(force: Boolean = false, shown: Boolean = true) {
         val scope = _scope.value ?: return
-        val now = Clock.System.now().toEpochMilliseconds()
+        if (!force && !shown && known) return
+        val now = clock()
         if (!force && now - readAt < READ_EVERY_MS) return
         readAt = now
         writes.withLock {
@@ -101,7 +108,10 @@ class ThreadsRepository(
             } catch (_: Exception) {
                 return
             }
-            if (_scope.value == scope) _threads.value = read
+            if (_scope.value == scope) {
+                _threads.value = read
+                known = true
+            }
         }
     }
 
@@ -276,7 +286,7 @@ class ThreadsRepository(
 
     companion object {
         /** How often a list refresh may read the threads again; another device's change shows within this. */
-        const val READ_EVERY_MS = 10_000L
+        const val READ_EVERY_MS = 30_000L
 
         /** The highest number tried after a taken name. */
         private const val MAX_SUFFIX = 9

@@ -123,6 +123,7 @@ class NotificationClearingTest {
         val watcher: SessionWatcher,
         val chatNotifier: ChatNotifier,
         val watchNotifier: WatchNotifier,
+        val bots: BotNotifier,
     )
 
     private suspend fun TestScope.harness(
@@ -170,7 +171,7 @@ class NotificationClearingTest {
         chatNotifier.start()
         watchNotifier.start()
         runCurrent()
-        return Harness(connection, transport, settings, visibility, notifications, host, active, watcher, chatNotifier, watchNotifier)
+        return Harness(connection, transport, settings, visibility, notifications, host, active, watcher, chatNotifier, watchNotifier, bots)
     }
 
     private fun approval(id: String) = InputRequest.Approval(
@@ -582,5 +583,48 @@ class NotificationClearingTest {
         agentCall.cancel()
         controller.stop()
         runCurrent()
+    }
+
+    @Test
+    fun aRunOfChangesChecksTheBotsAtASteadyPace() = runWithMain {
+        var reads = 0
+        val h = harness(connect = true) { method, _ ->
+            if (method != "profiles.list") "{}" else {
+                reads++
+                """{"profiles":[{"name":"helper","canonical_session":{"id":"bot-chat","message_count":2,"preview":"Old"}}],"bot_mode_protocol":true}"""
+            }
+        }
+        val controller = Robolectric.buildActivity(Activity::class.java).create().start()
+        h.bots.start()
+        advanceTimeBy(20_000)
+        // A working agent changes its chat every 2 s, for a minute.
+        suspend fun aMinuteOfChanges() = repeat(30) {
+            h.transport.push("""{"jsonrpc":"2.0","method":"event","params":{"type":"sessions.changed","payload":{}}}""")
+            advanceTimeBy(2_000)
+        }
+
+        // In sight with notifications for other chats off, nothing would be told.
+        reads = 0
+        aMinuteOfChanges()
+        assertTrue("$reads checks in a minute in sight", reads in 5..7)
+
+        // Stock is taken as another chat opens: a reply just read in the one before it is not new later.
+        advanceTimeBy(20_000)
+        val changed = """{"jsonrpc":"2.0","method":"event","params":{"type":"sessions.changed","payload":{}}}"""
+        h.transport.push(changed)
+        advanceTimeBy(2_000)
+        reads = 0
+        h.transport.push(changed)
+        advanceTimeBy(1_000)
+        assertEquals(0, reads)
+        h.host.open(gatewayUrl, "other-chat", "Other")
+        advanceTimeBy(1_600)
+        assertEquals(1, reads)
+
+        controller.stop()
+        advanceTimeBy(20_000)
+        reads = 0
+        aMinuteOfChanges()
+        assertTrue("$reads checks in a minute out of sight", reads in 8..11)
     }
 }

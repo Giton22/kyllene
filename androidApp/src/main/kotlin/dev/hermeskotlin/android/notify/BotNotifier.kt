@@ -16,25 +16,27 @@ import dev.hermeskotlin.core.network.ApiResult
 import dev.hermeskotlin.core.network.HermesJson
 import kotlinx.serialization.builtins.ListSerializer
 import dev.hermeskotlin.core.sessions.SessionsApi
+import dev.hermeskotlin.core.sessions.paced
 import dev.hermeskotlin.core.settings.AppSettings
 import dev.hermeskotlin.core.settings.CallTarget
 import dev.hermeskotlin.core.settings.SettingsStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -49,7 +51,6 @@ import kotlinx.coroutines.sync.withLock
  * the background means while a turn runs or Notifications anywhere keeps Herald up (which also brings bot
  * messages through ntfy when the socket can't).
  */
-@OptIn(FlowPreview::class)
 class BotNotifier(
     private val context: Context,
     private val api: BotsApi,
@@ -171,11 +172,20 @@ class BotNotifier(
             }
         }
         scope.launch {
-            connection.events.filter { it.type == "sessions.changed" }.debounce(DEBOUNCE_MS).collect {
-                // In sight, only with notifications for other chats on; the open chat is skipped below either way.
-                val inApp = settings.settings.value?.notifyOtherChatsInApp == true
-                runCatching { check(notify = !visibility.visible.value || inApp, watch = false) }
-            }
+            // In sight, only with notifications for other chats on; the open chat is skipped below either way.
+            fun notifies() = !visibility.visible.value || settings.settings.value?.notifyOtherChatsInApp == true
+            // Each check reads the whole roster, and a working agent reports a change every 2 s.
+            connection.events.filter { it.type == "sessions.changed" }
+                .paced(DEBOUNCE_MS) {
+                    if (notifies()) return@paced delay(CHECK_EVERY_MS)
+                    // Nothing to tell: taking stock can wait longer, but not past the user leaving Herald or the open
+                    // chat, or a reply read there would count as new later.
+                    val open = host.session.value
+                    withTimeoutOrNull(QUIET_CHECK_EVERY_MS) {
+                        combine(visibility.visible, host.session) { inSight, chat -> !inSight || chat !== open }.first { it }
+                    }
+                }
+                .collect { runCatching { check(notify = notifies(), watch = false) } }
         }
         // Leaving the app: a bot removed, renamed or hidden in it leaves the share sheet and launcher now,
         // not at the next connection. Only the shortcuts: marking the chats seen here would swallow a reply
@@ -276,6 +286,12 @@ class BotNotifier(
 
     private companion object {
         const val DEBOUNCE_MS = 1_500L
+
+        /** How often a run of changes checks the roster while a bot's message would notify. */
+        const val CHECK_EVERY_MS = 5_000L
+
+        /** The same while none would: in sight, with notifications for other chats off. */
+        const val QUIET_CHECK_EVERY_MS = 10_000L
         const val LAST_ROWS = 4
         const val KEY_ROSTER = "roster"
     }

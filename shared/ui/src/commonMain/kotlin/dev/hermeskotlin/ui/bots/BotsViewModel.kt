@@ -43,6 +43,7 @@ import dev.hermeskotlin.core.network.ApiResult
 import dev.hermeskotlin.core.network.errorMessage
 import dev.hermeskotlin.core.rpc.RpcException
 import dev.hermeskotlin.core.sessions.ActiveSessions
+import dev.hermeskotlin.core.sessions.paced
 import dev.hermeskotlin.core.sessions.SeenStore
 import dev.hermeskotlin.core.sessions.SessionMessage
 import dev.hermeskotlin.core.sessions.SessionSummary
@@ -215,7 +216,7 @@ class BotsViewModel(
         viewModelScope.launch {
             connection.events
                 .filter { it.type == "sessions.changed" && !connection.idle.value && (visible.value && _mode.value == SidebarMode.Bots || desktopRoomOpen.value) }
-                .debounce(EVENT_DEBOUNCE_MS)
+                .paced(EVENT_DEBOUNCE_MS) { delay(ROSTER_EVERY_MS) }
                 .collect { if (!connection.idle.value) refreshNow() }
         }
         // History can be slow. Keep a single worker per gateway and recheck the latest roster after it catches up.
@@ -276,9 +277,13 @@ class BotsViewModel(
         // so every bot on the roster shows its Running and Waiting marks even when not open.
         if (active != null) {
             viewModelScope.launch {
-                _state.map { state -> state.all.mapTo(LinkedHashSet()) { it.name } }
+                combine(
+                    _state.map { state -> state.all.mapTo(LinkedHashSet()) { it.name } },
+                    visible,
+                    _mode,
+                ) { names, shown, mode -> names to (shown && mode == SidebarMode.Bots) }
                     .distinctUntilChanged()
-                    .collect { names -> active.watchProfiles(this@BotsViewModel, names) }
+                    .collect { (names, onScreen) -> active.watchProfiles(this@BotsViewModel, names, onScreen) }
             }
         }
     }
@@ -837,6 +842,9 @@ class BotsViewModel(
         /** The roster's fallback read, for changes that send no event; chat activity arrives as events. */
         const val POLL_MS = 30_000L
         const val EVENT_DEBOUNCE_MS = 400L
+
+        /** How often a run of changes (a working bot sends one every 2 s) reads the whole roster. */
+        const val ROSTER_EVERY_MS = 5_000L
         const val UNREAD_HISTORY_PAGE_LIMIT = 5
         const val ROUTINES_EVERY_MS = 60_000L
 

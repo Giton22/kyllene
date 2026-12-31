@@ -181,9 +181,10 @@ class OtherChatsViewModel(
         // and the watch waits for that read before anything counts as new.
         val readAt = listReadAt
         val connected = connection.state.value is ConnectionState.Connected
-        // Only with Recent showing: then each change on the gateway read the recent chats meanwhile. Another list
-        // (the archive) read only itself, and the recent chats wait for this read.
-        val recent = sessions.state.value.filter == SessionListFilter.Recent
+        // Only with Recent showing and not behind (no change is read out of sight): otherwise what happened while
+        // away would come in later and pass for news. Another list (the archive) read only itself, and the recent
+        // chats wait for this read.
+        val recent = sessions.state.value.filter == SessionListFilter.Recent && !sessions.listBehind
         if (connected && recent && readAt != null && clock.now().toEpochMilliseconds() - readAt < LIST_FRESH_MS) freshList.value = true else sessions.refreshQuietly()
     }
 
