@@ -45,13 +45,13 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runCurrent
-import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.long
+import kotlin.coroutines.CoroutineContext
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -128,14 +128,26 @@ class InboxViewModelTest {
 
     private val notices = Notices()
 
+    private var page: InboxViewModel? = null
+
+    /** Closes the [page] at the end, pass or fail: open, it polls forever. */
+    private fun runTest(context: CoroutineContext, body: suspend TestScope.() -> Unit) = kotlinx.coroutines.test.runTest(context) {
+        try {
+            body()
+        } finally {
+            page?.setVisible(false)
+        }
+    }
+
     private var jobsBody = """[{"id":"a","name":"A"},{"id":"b","name":"B"}]"""
+    private var jobReads = 0
     private lateinit var connection: GatewayConnection
 
     private suspend fun TestScope.viewModel(socket: PluginGateway, nextSocket: () -> PluginGateway = { socket }): InboxViewModel {
         val config = MockEngineConfig()
         config.dispatcher = dispatcher
         config.addHandler { request ->
-            if (request.url.encodedPath == "/api/cron/jobs") respond(jobsBody, HttpStatusCode.OK, json)
+            if (request.url.encodedPath == "/api/cron/jobs") respond(jobsBody.also { jobReads++ }, HttpStatusCode.OK, json)
             else respond("""{"ticket":"T","ttl_seconds":30}""", HttpStatusCode.OK, json)
         }
         val cookies = PersistentCookiesStorage(InMemoryKeyValueStore())
@@ -149,7 +161,7 @@ class InboxViewModelTest {
         settings.update { it.copy(pushAnywhere = true) }
         val pushApi = PushApi(connection)
         val push = PushSetup(pushApi, Keys, connection, GatewayRepository(InMemoryKeyValueStore()), settings, backgroundScope) { "Test" }
-        return InboxViewModel(InboxApi(pushApi, Keys), store, CronApi(client), push, connection, settings, notices)
+        return InboxViewModel(InboxApi(pushApi, Keys), store, CronApi(client), push, connection, settings, notices).also { page = it }
     }
 
     private fun run(job: String, at: Long) =
@@ -390,6 +402,36 @@ class InboxViewModelTest {
         jobsBody = """[{"id":"c","name":"C"}]"""
         delay(5_000)
         assertEquals(listOf("c"), vm.state.value.jobs.map { it.id })
+    }
+
+    @Test
+    fun aJobRemovedInAnotherProfileLeavesTheFollowPageWithinAMinute() = runTest(dispatcher) {
+        val socket = PluginGateway(CoroutineScope(dispatcher)) { arg ->
+            if (arg.startsWith("inbox")) """{"ok":true,"runs":[]}""" else """{"ok":true,"jobs":{},"failures":false,"default":"quiet"}"""
+        }
+        val vm = viewModel(socket)
+        vm.bind(one)
+        vm.setVisible(true)
+        vm.chooseJobs()
+        delay(1_000)
+        val opened = jobReads
+
+        // No event tells of it.
+        jobsBody = """[{"id":"b","name":"B"}]"""
+        delay(61_000)
+        assertEquals(listOf("b"), vm.state.value.jobs.map { it.id })
+        assertEquals(opened + 1, jobReads)
+
+        // Neither in a closed sidebar nor on another page are they read.
+        vm.setVisible(false)
+        delay(600_000)
+        assertEquals(opened + 1, jobReads)
+        vm.setVisible(true)
+        delay(1_000)
+        assertEquals(opened + 2, jobReads)
+        vm.closeJobs()
+        delay(600_000)
+        assertEquals(opened + 2, jobReads)
     }
 
     @Test

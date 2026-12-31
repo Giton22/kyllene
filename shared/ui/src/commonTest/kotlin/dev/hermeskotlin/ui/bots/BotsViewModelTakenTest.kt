@@ -26,6 +26,7 @@ import dev.hermeskotlin.core.sessions.ActiveSessions
 import dev.hermeskotlin.core.sessions.SeenStore
 import dev.hermeskotlin.core.sessions.SessionsApi
 import dev.hermeskotlin.core.storage.InMemoryKeyValueStore
+import dev.hermeskotlin.ui.AppWindow
 import dev.hermeskotlin.ui.inbox.Words
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.MockEngineConfig
@@ -768,28 +769,87 @@ class BotsViewModelTakenTest {
     }
 
     @Test
-    fun aBurstOfChangedRoutinesIsReadAtOnceAndThenOnTheMinute() = runTest(dispatcher, timeout = 10.seconds) {
+    fun aBurstOfChangedRoutinesIsReadOnTheMinute() = runTest(dispatcher, timeout = 10.seconds) {
         var cronReads = 0
         var jobs = "[]"
         withSidebar(cronJobs = { cronReads++; jobs }) { vm, socket ->
             vm.setVisible(true)
-            delay(61_000)
+            delay(1_000)
             assertEquals(1, cronReads)
 
-            socket.emit("cron.changed")
-            delay(1_000)
-            assertEquals(2, cronReads)
-
-            // Ten more within the minute, the last with a routine that failed.
-            repeat(10) {
-                if (it == 9) jobs = """[{"id":"r","name":"[bot:work] Brief","profile":"work","last_status":"error","last_error":"No model"}]"""
+            // Eleven within the minute, the last with a routine that failed.
+            repeat(11) {
+                if (it == 10) jobs = failedBrief
                 socket.emit("cron.changed")
                 delay(5_000)
             }
+            assertEquals(1, cronReads)
+            delay(5_000)
             assertEquals(2, cronReads)
-            delay(10_000)
-            assertEquals(3, cronReads)
             assertEquals(setOf("work"), vm.failingRoutines.first { it.isNotEmpty() }.keys)
+        }
+    }
+
+    private val failedBrief = """[{"id":"r","name":"[bot:work] Brief","profile":"work","last_status":"error","last_error":"No model"}]"""
+
+    @Test
+    fun aWorkingBotsRowDoesNotReadAllRoutinesAtEachChange() = runTest(dispatcher, timeout = 10.seconds) {
+        var cronReads = 0
+        withSidebar(cronJobs = { cronReads++; "[]" }) { vm, socket ->
+            vm.setMode(dev.hermeskotlin.core.bots.SidebarMode.Bots, remember = false)
+            vm.setVisible(true)
+            delay(1_000)
+            assertEquals(1, cronReads)
+
+            // Two minutes of work, each step with a new row for the bot.
+            repeat(60) {
+                socket.fixedRoster = """{"profiles":[{"name":"work","last_session":{"id":"chat","last_active":${1100 + it},"message_count":${10 + it}}}],"bot_mode_protocol":true}"""
+                socket.emit("sessions.changed")
+                delay(2_000)
+            }
+            assertTrue(vm.state.value.all.single().lastSession?.messageCount?.let { it > 50 } == true)
+            assertEquals(3, cronReads)
+        }
+    }
+
+    /** The gateway tells of the jobs of the profile it runs as only. */
+    @Test
+    fun anotherProfilesFailedRoutineShowsWithinAMinuteWithoutAnEvent() = runTest(dispatcher, timeout = 10.seconds) {
+        var cronReads = 0
+        var jobs = "[]"
+        withSidebar(cronJobs = { cronReads++; jobs }) { vm, _ ->
+            // The Chats side, whose Bots tab counts what needs the user.
+            val watching = CoroutineScope(dispatcher).launch { vm.needsYou.collect {} }
+            vm.setVisible(true)
+            delay(1_000)
+            jobs = failedBrief
+            delay(61_000)
+            assertEquals(listOf("work"), vm.needsYou.value.map { it.bot.name })
+            assertEquals(2, cronReads)
+
+            // Out of sight nothing is read, and what changed there meanwhile is, as the sidebar opens.
+            vm.setVisible(false)
+            jobs = "[]"
+            delay(600_000)
+            assertEquals(2, cronReads)
+            vm.setVisible(true)
+            delay(100)
+            assertEquals(3, cronReads)
+            assertEquals(emptyList(), vm.needsYou.value)
+
+            // Nor is it with the desktop's window in the tray, where the sidebar stays open.
+            AppWindow.shown.value = false
+            try {
+                jobs = failedBrief
+                delay(600_000)
+                assertEquals(3, cronReads)
+            } finally {
+                AppWindow.shown.value = true
+            }
+            delay(1_000)
+            assertEquals(4, cronReads)
+            assertEquals(listOf("work"), vm.needsYou.value.map { it.bot.name })
+            watching.cancel()
         }
     }
 

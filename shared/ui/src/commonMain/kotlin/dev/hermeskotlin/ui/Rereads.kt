@@ -17,21 +17,32 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.yield
 
 /**
+ * Whether the app's window shows. On a desktop it can be minimized or closed to the tray, and its pages still count as
+ * open. A phone says the same with [GatewayConnection.idle].
+ */
+object AppWindow {
+    val shown = MutableStateFlow(true)
+}
+
+/**
  * Keeps a large answer of the gateway's right while it's on screen ([showing]) without asking for it at every event.
  * It is read one at a time, so an older answer never lands on a newer one, and what changes during a read is read after
  * it. A new connection reads again, as the gateway doesn't repeat what it said while there was none. A read that failed
- * is tried again, each time later. Out of sight it only remembers that there is something to read.
+ * is tried again, each time later. The gateway doesn't tell of everything (`cron.changed` is only about the profile it
+ * runs as), so on screen it's read again a minute after the last time. Out of sight it only remembers that there is
+ * something to read.
  */
 internal class Rereads(
     private val connection: GatewayConnection,
     showing: Flow<Boolean>,
-    /** How often a run of changes ([changed]) is read; the first is read at once. */
+    /** How soon after a read a change ([changed]) is read; one that comes later than that is read at once. */
     private val everyMs: Long,
 ) {
     private enum class Due { No, Soon, Now }
 
     private val due = MutableStateFlow(Due.No)
-    private val onScreen = combine(showing, connection.idle) { shows, idle -> shows && !idle }
+    private val onScreen = combine(showing, connection.idle, AppWindow.shown) { shows, idle, window -> shows && !idle && window }
+        .distinctUntilChanged()
 
     /** It may have changed: read it, but not more often than [everyMs]. */
     fun changed() = due.update { maxOf(it, Due.Soon) }
@@ -64,6 +75,8 @@ internal class Rereads(
             if (read()) {
                 retryMs = RETRY_MS
                 waitUnlessNow(everyMs)
+                withTimeoutOrNull(UNTOLD_MS - everyMs) { due.first { it != Due.No } }
+                changed()
             } else {
                 changed()
                 waitUnlessNow(retryMs)
@@ -80,6 +93,9 @@ internal class Rereads(
 
     private companion object {
         const val SETTLE_MS = 400L
+
+        /** How long after a read what the gateway may not have told of is looked for. */
+        const val UNTOLD_MS = 60_000L
 
         /** The waits after failed reads, doubled each time: a link that lost one answer would likely lose the next. */
         const val RETRY_MS = 2_000L

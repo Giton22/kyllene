@@ -245,8 +245,8 @@ class BotsViewModel(
                 _state.update { it.copy(unread = it.unread - name) }
             }
         }
-        // A job changed (the launch store's jobs only; others are read on the minute). The scheduler's own ticks say
-        // so too, every few seconds on a busy gateway.
+        // A job changed. The scheduler's own ticks say so too, every few seconds on a busy gateway, so the sidebar
+        // reads them on the minute, like the other profiles' jobs, which have no event. Closed, it reads as it opens.
         viewModelScope.launch {
             connection.events.filter { it.type == "cron.changed" }.collect { routines.changed() }
         }
@@ -674,8 +674,6 @@ class BotsViewModel(
             chats.note(roster.bots, url)
             if (gateway.value != url) return
             if (read < rosterShown) return
-            // Another profile's job changes without an event, so its bot's routines are read along with the roster.
-            routines.changed()
             val ordered = roster.bots.forRoster()
             val chatIds = ordered.associate { it.name to it.canonicalSession?.id }
             // Desktop's rooms ride the roster's default row, so they refresh without a call of their own.

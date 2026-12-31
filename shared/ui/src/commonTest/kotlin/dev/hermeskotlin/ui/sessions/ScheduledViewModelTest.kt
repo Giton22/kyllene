@@ -34,10 +34,11 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
-import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
+import kotlin.coroutines.CoroutineContext
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -68,6 +69,17 @@ class ScheduledViewModelTest {
     private var createdQuery: String? = null
     private var createdBody: String? = null
     private var updatedBody: String? = null
+
+    private var page: ScheduledViewModel? = null
+
+    /** Closes the [page] at the end, pass or fail: open, it polls forever. */
+    private fun runTest(context: CoroutineContext, body: suspend TestScope.() -> Unit) = kotlinx.coroutines.test.runTest(context) {
+        try {
+            body()
+        } finally {
+            page?.setVisible(false)
+        }
+    }
 
     private var runsBody = """{"runs":[]}"""
 
@@ -134,7 +146,7 @@ class ScheduledViewModelTest {
         }
         connection = GatewayConnection(AuthApi(client, cookies), { _, _ -> openSocket() }, CoroutineScope(dispatcher))
         if (connected) connect()
-        return ScheduledViewModel(CronApi(client), connection, ModelsApi(connection)).apply { setVisible(true) }
+        return ScheduledViewModel(CronApi(client), connection, ModelsApi(connection)).apply { setVisible(true) }.also { page = it }
     }
 
     private suspend fun ScheduledViewModel.awaitLoaded() = state.first { !it.loading }
@@ -254,8 +266,24 @@ class ScheduledViewModelTest {
         delay(60_000)
         assertTrue(vm.state.value.jobs.isEmpty())
         assertEquals(4, reads)
+        vm.setVisible(false)
         delay(600_000)
         assertEquals(4, reads)
+    }
+
+    @Test
+    fun aJobRemovedInAnotherProfileLeavesThePageWithinAMinute() = runTest(dispatcher) {
+        var reads = 0
+        val vm = viewModel(connected = true) { reads++; jobsBody }
+        vm.bind(gateway)
+        vm.awaitLoaded()
+        assertEquals(1, reads)
+
+        // No event tells of it.
+        jobsBody = "[]"
+        delay(61_000)
+        assertTrue(vm.state.value.jobs.isEmpty())
+        assertEquals(2, reads)
     }
 
     @Test
@@ -329,6 +357,7 @@ class ScheduledViewModelTest {
         delay(60_000)
         assertTrue(vm.state.value.jobs.isEmpty())
         assertEquals(8, reads)
+        vm.setVisible(false)
         delay(600_000)
         assertEquals(8, reads)
     }

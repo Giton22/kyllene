@@ -13,6 +13,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -78,6 +79,7 @@ import dev.hermeskotlin.core.storage.prepareDesktopStorage
 import dev.hermeskotlin.core.storage.startDesktopStorageFresh
 import dev.hermeskotlin.desktop.web.Jcef
 import dev.hermeskotlin.ui.App
+import dev.hermeskotlin.ui.AppWindow
 import dev.hermeskotlin.ui.DesktopBack
 import dev.hermeskotlin.ui.LocalDesktopBack
 import dev.hermeskotlin.ui.LocalFocusHeld
@@ -495,6 +497,7 @@ fun main(args: Array<String>) {
         val toTray = settings.closeToTray && java.awt.SystemTray.isSupported()
         val windowState = rememberWindowState(placement = placement, position = position, size = size)
         WindowMemory.Remember(windowState, koin.get(), saved)
+        LaunchedEffect(windowState) { snapshotFlow { windowShown && !windowState.isMinimized }.collect { AppWindow.shown.value = it } }
         Window(
             // Closed, it stays in the tray when the setting says so; otherwise Herald quits.
             onCloseRequest = { if (toTray) windowShown = false else exitApplication() },
