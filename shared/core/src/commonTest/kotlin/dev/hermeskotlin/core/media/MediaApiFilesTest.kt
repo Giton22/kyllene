@@ -5,10 +5,13 @@ import dev.hermeskotlin.core.gateway.GatewayUrl
 import dev.hermeskotlin.core.network.ApiResult
 import dev.hermeskotlin.core.network.createHttpClient
 import io.ktor.client.engine.mock.MockEngine
+import io.ktor.client.engine.mock.MockRequestHandleScope
 import io.ktor.client.engine.mock.respond
 import io.ktor.client.engine.mock.toByteArray
 import io.ktor.client.plugins.HttpTimeoutCapability
 import io.ktor.client.plugins.HttpTimeoutConfig
+import io.ktor.client.request.HttpRequestData
+import io.ktor.client.request.HttpResponseData
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
@@ -117,7 +120,7 @@ class MediaApiFilesTest {
             respond("x", HttpStatusCode.OK)
         }))
 
-        assertIs<ApiResult.Success<ByteArray>>(api.file(url, "/app.apk"))
+        assertIs<ApiResult.Success<FetchedFile>>(api.file(url, "/app.apk"))
         assertIs<ApiResult.Success<ByteArray>>(api.download(url, "/app.apk"))
 
         assertEquals(setOf("/api/files/download", "/api/fs/download"), timeouts.keys)
@@ -125,6 +128,52 @@ class MediaApiFilesTest {
             assertEquals(HttpTimeoutConfig.INFINITE_TIMEOUT_MS, timeout?.requestTimeoutMillis, path)
             assertEquals(AttachmentUploads.STALL_TIMEOUT_MS, timeout?.socketTimeoutMillis, path)
         }
+    }
+
+    /** `/api/files/download` as the gateway's `FileResponse` answers it: a range only while `If-Range` names the file's tag. */
+    private fun MockRequestHandleScope.fileResponse(request: HttpRequestData, body: String, tag: String): HttpResponseData {
+        val part = request.headers[HttpHeaders.Range] == "bytes=0-0" && request.headers[HttpHeaders.IfRange].let { it == null || it == tag }
+        return if (part) {
+            respond(body.take(1), HttpStatusCode.PartialContent, headersOf(HttpHeaders.ETag to listOf(tag), HttpHeaders.ContentRange to listOf("bytes 0-0/${body.length}")))
+        } else {
+            respond(body, HttpStatusCode.OK, headersOf(HttpHeaders.ETag, tag))
+        }
+    }
+
+    @Test
+    fun aKnownFileIsOnlySentAgainWhenItChanged() = runTest {
+        var body = "first"
+        var tag = "\"1\""
+        val sent = mutableListOf<Int>()
+        val api = MediaApi(createHttpClient(MockEngine { request ->
+            fileResponse(request, body, tag).also { sent += if (it.statusCode == HttpStatusCode.PartialContent) 1 else body.length }
+        }))
+        val first = assertIs<ApiResult.Success<FetchedFile>>(api.file(url, "/a.png")).value
+        assertEquals("first", first.bytes.decodeToString())
+
+        val same = assertIs<ApiResult.Success<FetchedFile>>(api.file(url, "/a.png", first)).value
+        assertEquals("first", same.bytes.decodeToString())
+        assertEquals(listOf(5, 1), sent)
+
+        body = "other"
+        tag = "\"2\""
+        val changed = assertIs<ApiResult.Success<FetchedFile>>(api.file(url, "/a.png", same)).value
+        assertEquals("other", changed.bytes.decodeToString())
+        assertEquals("\"2\"", changed.tag)
+        assertEquals(listOf(5, 1, 5), sent)
+    }
+
+    @Test
+    fun aRangeOfAnotherVersionIsNotTakenForTheKnownFile() = runTest {
+        // A proxy that passes the range on without its condition.
+        val api = MediaApi(createHttpClient(MockEngine { request ->
+            if (request.headers[HttpHeaders.Range] != null) respond("o", HttpStatusCode.PartialContent, headersOf(HttpHeaders.ETag, "\"2\""))
+            else respond("other", HttpStatusCode.OK, headersOf(HttpHeaders.ETag, "\"2\""))
+        }))
+
+        val file = assertIs<ApiResult.Success<FetchedFile>>(api.file(url, "/a.png", FetchedFile("first".encodeToByteArray(), "\"1\""))).value
+
+        assertEquals("other", file.bytes.decodeToString())
     }
 
     @Test

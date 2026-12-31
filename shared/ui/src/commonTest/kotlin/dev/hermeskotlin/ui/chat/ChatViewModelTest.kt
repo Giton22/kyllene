@@ -2216,6 +2216,84 @@ class ChatViewModelTest {
         assertEquals(2, downloads)
     }
 
+    /** A gateway file at [path] whose tag changes with its bytes; [full] counts how often the whole of it was sent. */
+    private class TaggedFile(val path: String, var bytes: ByteArray) {
+        var full = 0
+        var checks = 0
+
+        fun MockRequestHandleScope.answer(request: HttpRequestData): HttpResponseData? {
+            if (request.url.encodedPath != "/api/files/download" || request.url.parameters["path"] != path) return null
+            val tag = "\"${bytes.joinToString("-")}\""
+            if (request.headers[HttpHeaders.Range] != null && request.headers[HttpHeaders.IfRange] == tag) {
+                checks++
+                return respond(bytes.copyOf(1), HttpStatusCode.PartialContent, headersOf(HttpHeaders.ETag, tag))
+            }
+            full++
+            return respond(bytes, HttpStatusCode.OK, headersOf(HttpHeaders.ETag, tag))
+        }
+    }
+
+    @Test
+    fun aPictureIsNotSentAgainWhenItsChatIsReopenedUnlessItChanged() = runTest(dispatcher) {
+        val file = TaggedFile("/opt/data/cache/scratch/repro.png", byteArrayOf(1, 2, 3, 4))
+        val (vm, _) = viewModel(readState = { request -> with(file) { answer(request) } })
+        vm.open(ChatTarget(gateway, "s1", "First"))
+        runCurrent()
+        assertEquals(listOf<Byte>(1, 2, 3, 4), vm.loadMedia(file.path, scope = "row-1")?.toList())
+
+        vm.open(ChatTarget(gateway, "s2", "Other"))
+        runCurrent()
+        vm.open(ChatTarget(gateway, "s1", "First"))
+        runCurrent()
+
+        // It may have been rewritten, so it isn't shown before the gateway says it's the same.
+        assertNull(vm.cachedMedia(file.path, scope = "row-1"))
+        assertEquals(listOf<Byte>(1, 2, 3, 4), vm.loadMedia(file.path, scope = "row-1")?.toList())
+        assertEquals(1 to 1, file.full to file.checks)
+        // Checked once per opening, then shown from here.
+        assertEquals(listOf<Byte>(1, 2, 3, 4), vm.loadMedia(file.path, scope = "row-1")?.toList())
+        assertEquals(1 to 1, file.full to file.checks)
+
+        vm.open(ChatTarget(gateway, "s2", "Other"))
+        runCurrent()
+        file.bytes = byteArrayOf(9, 8, 7, 6)
+        vm.open(ChatTarget(gateway, "s1", "First"))
+        runCurrent()
+        assertEquals(listOf<Byte>(9, 8, 7, 6), vm.loadMedia(file.path, scope = "row-1")?.toList())
+        assertEquals(2 to 1, file.full to file.checks)
+    }
+
+    @Test
+    fun aPictureIsNotSentAgainWhenItsReplyEnds() = runTest(dispatcher) {
+        val file = TaggedFile("/opt/data/cache/scratch/repro.png", byteArrayOf(1, 2, 3, 4))
+        val (vm, _) = viewModel(readState = { request -> with(file) { answer(request) } })
+        vm.open(ChatTarget(gateway, "s1", "Chat"))
+        runCurrent()
+
+        // Shown while streaming, then once the turn is over, then under its stored row.
+        for (scope in listOf("live-1#1", "live-1#3", "row-7#3")) {
+            assertEquals(listOf<Byte>(1, 2, 3, 4), vm.loadMedia(file.path, scope = scope)?.toList())
+        }
+
+        assertEquals(1 to 2, file.full to file.checks)
+    }
+
+    @Test
+    fun aPictureOfAnotherChatDoesNotKeepThisOnesFromTheCache() = runTest(dispatcher) {
+        val file = TaggedFile("/opt/data/cache/scratch/repro.png", byteArrayOf(1, 2, 3, 4))
+        val (vm, _) = viewModel(readState = { request -> with(file) { answer(request) } })
+        vm.open(ChatTarget(gateway, "s1", "First"))
+        runCurrent()
+        vm.loadMedia(file.path, scope = "live-1#3")
+
+        // The other chat's first live reply has the same key, and fewer tools behind it.
+        vm.open(ChatTarget(gateway, "s2", "Other"))
+        runCurrent()
+        vm.loadMedia(file.path, scope = "live-1#1")
+
+        assertEquals(listOf<Byte>(1, 2, 3, 4), vm.cachedMedia(file.path, scope = "live-1#1")?.toList())
+    }
+
     @Test
     fun overwritingASamePathImageAcrossMessagesAndRevisionsLoadsUpdatedBytesWhilePreservingFirst() = runTest(dispatcher) {
         val path = "/opt/data/cache/scratch/repro.png"

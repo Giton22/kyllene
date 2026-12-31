@@ -12,6 +12,7 @@ import io.ktor.client.plugins.HttpTimeoutConfig
 import io.ktor.client.plugins.timeout
 import io.ktor.client.request.HttpRequestBuilder
 import io.ktor.client.request.get
+import io.ktor.client.request.header
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
 import io.ktor.client.request.prepareGet
@@ -21,6 +22,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.io.readByteArray
 import io.ktor.client.request.parameter
 import io.ktor.http.ContentType
+import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpStatusCode
 import io.ktor.http.contentLength
 import io.ktor.http.contentType
 import kotlinx.serialization.SerialName
@@ -42,6 +45,9 @@ private data class ReadTextResponse(
     val language: String? = null,
 )
 
+/** A gateway file as fetched, with the [tag] (`ETag`) its next fetch can ask about; null when the gateway gave none. */
+class FetchedFile(val bytes: ByteArray, val tag: String? = null)
+
 /**
  * Gateway-side images for a remote client (hermes_cli/web_routers/files.py `GET /api/media`), e.g. the
  * photos a stored prompt refers to with `@image:<path>`. Limited by the gateway to its media roots.
@@ -57,17 +63,31 @@ class MediaApi(
     /**
      * Any file on the gateway by absolute path (`GET /api/files/download`, what Desktop opens remote
      * `MEDIA:` files with), falling back to [image] for pictures when managed files are locked down.
+     *
+     * With [known], an earlier fetch of the same path, the gateway sends the file only if it changed since, and
+     * [known] comes back otherwise. The route has no 304 answer, but it does ranges: asked for the first byte if the
+     * tag still holds (`If-Range`), it answers 206 with that byte, or 200 with the whole of the changed file.
      */
-    suspend fun file(url: GatewayUrl, path: String): ApiResult<ByteArray> {
-        val download = apiCall {
+    suspend fun file(url: GatewayUrl, path: String, known: FetchedFile? = null): ApiResult<FetchedFile> {
+        val tag = known?.tag
+        val answer = apiCall {
             client.get(url.resolve("api/files/download")) {
                 parameter("path", path)
+                if (tag != null) {
+                    header(HttpHeaders.Range, "bytes=0-0")
+                    header(HttpHeaders.IfRange, tag)
+                }
                 patient()
             }
-        }.map { it.body<ByteArray>() }
+        }
+        if (known != null && answer is ApiResult.Success && answer.value.status == HttpStatusCode.PartialContent) {
+            // A proxy may do the range without the condition; its byte may be another version's.
+            return if (answer.value.headers[HttpHeaders.ETag] == tag) ApiResult.Success(known) else file(url, path)
+        }
+        val download = answer.map { FetchedFile(it.body<ByteArray>(), it.headers[HttpHeaders.ETag]) }
         if (download is ApiResult.Success) return download
         val isImage = path.substringAfterLast('.', "").lowercase() in setOf("png", "jpg", "jpeg", "gif", "webp", "bmp")
-        return if (isImage) image(url, path) else download
+        return if (isImage) image(url, path).map { FetchedFile(it) } else download
     }
 
     /**

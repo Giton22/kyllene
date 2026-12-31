@@ -35,6 +35,7 @@ import dev.hermeskotlin.core.connection.ConnectionState
 import dev.hermeskotlin.core.connection.GatewayConnection
 import dev.hermeskotlin.core.gateway.GatewayUrl
 import dev.hermeskotlin.core.gateway.SavedGateway
+import dev.hermeskotlin.core.media.FetchedFile
 import dev.hermeskotlin.core.media.GatewayFile
 import dev.hermeskotlin.core.media.LinkPreview
 import dev.hermeskotlin.core.media.LinkPreviews
@@ -792,9 +793,13 @@ class ChatViewModel(
     private fun bind(target: ChatTarget) {
         discardImagePastes()
         val chat = host.open(target.gateway.gatewayUrl, target.storedSessionId, target.title, target.profile, target.cwd)
-        // Drop gateway/remote media bytes when binding a fresh session so files rewritten while away load fresh;
-        // inline data: URLs are immutable and stay keyed by gateway and profile.
-        if (session.value !== chat) mediaCache.keys.removeAll { !it.source.startsWith("data:") }
+        // Files may be rewritten while away, so a fresh session shows no gateway/remote bytes from before it. Those
+        // with a tag stay to ask the gateway about, so an unchanged picture isn't sent again; inline data: URLs are
+        // immutable and stay keyed by gateway and profile.
+        if (session.value !== chat) {
+            mediaCache.entries.removeAll { (key, media) -> !key.source.startsWith("data:") && media.file.tag == null }
+            for ((key, media) in mediaCache) if (!key.source.startsWith("data:")) media.current = false
+        }
         session.value = chat
         widgetSession.value = chat?.let { it to target }
     }
@@ -1074,43 +1079,58 @@ class ChatViewModel(
         val source: String,
     )
 
-    private val mediaCache = mutableMapOf<MediaCacheKey, ByteArray>()
+    /** [current] is false for one from before the chat was opened: not shown until the gateway says it's unchanged. */
+    private class CachedMedia(val file: FetchedFile, var current: Boolean = true)
+
+    private val mediaCache = mutableMapOf<MediaCacheKey, CachedMedia>()
 
     private fun mediaKey(source: String, scope: String?) =
         MediaCacheKey(target?.gateway?.gatewayUrl, target?.profile, effectiveMediaScope(source, scope), source)
 
     override fun cachedMedia(source: String, scope: String?): ByteArray? {
         val key = mediaKey(source, scope)
-        return mediaCache.remove(key)?.also { mediaCache[key] = it }
+        val cached = mediaCache[key]?.takeIf { it.current } ?: return null
+        // Used last, so dropped last.
+        mediaCache.remove(key)
+        mediaCache[key] = cached
+        return cached.file.bytes
     }
 
     override suspend fun loadLinkPreview(url: String): LinkPreview? = linkPreviews?.load(url)
 
     @OptIn(ExperimentalEncodingApi::class)
-    internal suspend fun fetchMediaBytes(source: String, owner: ChatTarget? = target): ByteArray? = when {
-        source.startsWith("data:") -> runCatching { Base64.decode(source.substringAfter("base64,")) }.getOrNull()
-        source.startsWith("http://") || source.startsWith("https://") -> (media.remote(source) as? ApiResult.Success)?.value
+    private suspend fun fetchMedia(source: String, owner: ChatTarget?, known: FetchedFile? = null): FetchedFile? = when {
+        source.startsWith("data:") -> runCatching { Base64.decode(source.substringAfter("base64,")) }.getOrNull()?.let { FetchedFile(it) }
+        source.startsWith("http://") || source.startsWith("https://") ->
+            (media.remote(source) as? ApiResult.Success)?.let { FetchedFile(it.value) }
         else -> {
             val gateway = owner?.gateway?.gatewayUrl ?: return null
-            (media.file(gateway, source.removePrefix("file://")) as? ApiResult.Success)?.value
+            (media.file(gateway, source.removePrefix("file://"), known) as? ApiResult.Success)?.value
         }
     }
+
+    internal suspend fun fetchMediaBytes(source: String, owner: ChatTarget? = target): ByteArray? = fetchMedia(source, owner)?.bytes
 
     /**
      * The bytes behind a picture in the chat: a gateway path (`@image:` in a stored prompt,
      * `MEDIA:` in a reply), a web URL or a `data:` URL. Cached per gateway, profile, message scope
-     * and source so overwritten same-path files in new messages or revisions load fresh; null when
-     * it can't be had.
+     * and source so overwritten same-path files in new messages or revisions load fresh; a gateway
+     * file already here under another scope, or from before the chat was opened, is only sent again
+     * if it changed. Null when it can't be had.
      */
     override suspend fun loadMedia(source: String, scope: String?): ByteArray? {
         val activeSession = session.value
         val key = mediaKey(source, scope)
-        mediaCache.remove(key)?.let {
-            mediaCache[key] = it
-            return it
-        }
-        val result = fetchMediaBytes(source) ?: return null
+        cachedMedia(source, scope)?.let { return it }
+        val known = mediaCache.entries.lastOrNull { (cached, media) ->
+            cached.gateway == key.gateway && cached.profile == key.profile && cached.source == source && media.file.tag != null
+        }?.value?.file
+        val result = fetchMedia(source, target, known) ?: return null
         if (session.value === activeSession && mediaKey(source, scope) == key) {
+            // This answer replaces those from before the chat was opened, whose scopes say nothing about this chat's.
+            mediaCache.entries.removeAll { (cached, media) ->
+                !media.current && cached.gateway == key.gateway && cached.profile == key.profile && cached.source == source
+            }
             val supersededByNewer = key.scope?.let { nextScope ->
                 val baseScope = nextScope.substringBefore('#')
                 val nextRevision = mediaRevisionOf(nextScope)
@@ -1138,11 +1158,11 @@ class ChatViewModel(
             } ?: false
             if (!supersededByNewer) {
                 mediaCache.remove(key)
-                mediaCache[key] = result
+                mediaCache[key] = CachedMedia(result)
                 if (mediaCache.size > MAX_CACHED_MEDIA) mediaCache.remove(mediaCache.keys.first())
             }
         }
-        return result
+        return result.bytes
     }
 
     private fun mediaRevisionOf(scope: String): Int =
