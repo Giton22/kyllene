@@ -463,7 +463,8 @@ class ActiveSessionsTest {
         val active = follow(gateway)
         active.watchProfiles(this, setOf("bot"), onScreen = false)
         suspend fun asksInAMinuteOfChanges(): Int {
-            advanceTimeBy(20_000)
+            // Not a whole number of polls, or one more falls together with the first change.
+            advanceTimeBy(25_000)
             val before = gateway.count("bot")
             repeat(30) {
                 gateway.changed()
@@ -481,6 +482,19 @@ class ActiveSessionsTest {
         // Out of sight the answers are for notifications.
         active.inBackground = true
         assertEquals(30, asksInAMinuteOfChanges())
+    }
+
+    @Test
+    fun aTurnNoEventToldOfIsCaughtAtTheNextPollInAProfileOffScreenToo() = runTest {
+        val gateway = authority()
+        val active = follow(gateway)
+        active.watchProfiles(this, setOf("bot"), onScreen = false)
+        active.catchTurns(this, true)
+        advanceTimeBy(1_000)
+        // The gateway reports changes only for the profiles it was asked to watch, and that asking can fail.
+        gateway.answers["bot"] = """{"sessions":[${row("bot-1", "working")}]}"""
+        advanceTimeBy(10_500)
+        assertEquals(LiveStatus.Working, active.live.value.statuses["bot-1"])
     }
 
     @Test

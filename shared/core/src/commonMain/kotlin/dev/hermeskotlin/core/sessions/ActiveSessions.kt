@@ -180,7 +180,7 @@ class ActiveSessions(
     /** Who acts on each turn as it is listed, in any profile. */
     private val turnCatchers = MutableStateFlow<Set<Any>>(emptySet())
 
-    /** While [on], no profile waits after a change: [owner] needs to see even a short turn while it runs. */
+    /** While [on], every profile is asked as if on screen: [owner] needs to see even a short turn while it runs. */
     fun catchTurns(owner: Any, on: Boolean) {
         turnCatchers.update { if (on) it + owner else it - owner }
     }
@@ -319,7 +319,7 @@ class ActiveSessions(
 
     /** How long until the profile that answered [last] is asked again; none left when it is due. */
     private fun waitFor(last: Asked, onScreen: Boolean): Long {
-        val current = onScreen || last.hasTurn
+        val current = onScreen || last.hasTurn || turnCatchers.value.isNotEmpty()
         val every = when {
             last.refused || connection.idle.value -> idlePollMs
             inBackground || !current -> backgroundPollMs
@@ -327,7 +327,7 @@ class ActiveSessions(
         }
         val timed = every - last.age
         if (!last.changed || last.refused) return timed
-        val atOnce = current || inBackground || turnCatchers.value.isNotEmpty()
+        val atOnce = current || inBackground
         return if (atOnce && !last.unanswered) 0 else minOf(timed, pollMs - last.sinceChange)
     }
 

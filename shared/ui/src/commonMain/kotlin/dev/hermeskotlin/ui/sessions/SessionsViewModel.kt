@@ -1523,11 +1523,12 @@ class SessionsViewModel(
             // Ask for as many rows as have been paged through, so a background refetch doesn't truncate the list.
             val limit = _state.value.nextOffset.coerceIn(SessionsApi.PAGE_SIZE, 100)
             val result = api.list(url, limit = limit, filter = filter, profile = profile)
-            // No answer to go by: what this read was for is still to be read.
-            if (result is ApiResult.Unavailable || result is ApiResult.RateLimited) beingRead?.let { lost -> listChange.update { lost + it } }
-            beingRead = null
             val rows = (result as? ApiResult.Success)?.value?.sessions?.filter(filter::shows)
             if (rows != null) cache?.saveList(url, profile, filter, rows)
+            // No answer to go by: what this read was for is still to be read. Settled only once the rows are saved:
+            // until then another read can still cut this one short.
+            if (result is ApiResult.Unavailable || result is ApiResult.RateLimited) beingRead?.let { lost -> listChange.update { lost + it } }
+            beingRead = null
             if (result is ApiResult.Success && filter == SessionListFilter.Recent) {
                 threadsRepo.noteRows(url, profile, result.value.sessions)
                 // Threads come over the socket; another device may have changed them.

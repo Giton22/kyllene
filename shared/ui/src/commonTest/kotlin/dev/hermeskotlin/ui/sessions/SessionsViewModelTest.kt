@@ -23,6 +23,7 @@ import dev.hermeskotlin.core.profiles.ProfilesApi
 import dev.hermeskotlin.core.cache.InMemoryOfflineDao
 import dev.hermeskotlin.core.cache.OfflineCache
 import dev.hermeskotlin.core.cache.PlainSealer
+import dev.hermeskotlin.core.cache.Sealer
 import kotlin.coroutines.EmptyCoroutineContext
 import dev.hermeskotlin.core.sessions.ChatListGatewayFilter
 import dev.hermeskotlin.core.sessions.ChatListPrefsStore
@@ -353,7 +354,7 @@ class SessionsViewModelTest {
     }
 
     /** A list that shows [title] unless a read of it is [lost] on the way, and the link it hears changes on. */
-    private inner class FlakyList(var title: String = "Old", var lost: Boolean = false, var takesMs: Long = 0) {
+    private inner class FlakyList(var title: String = "Old", var lost: Boolean = false, var takesMs: Long = 0, var savingTakesMs: Long = 0) {
         lateinit var socket: LiveGateway
         lateinit var connection: GatewayConnection
         val vm = viewModel(
@@ -368,6 +369,12 @@ class SessionsViewModelTest {
                 delay(takesMs)
                 if (lost) throw IOException("no route")
             },
+            cache = OfflineCache(InMemoryOfflineDao(), object : Sealer by PlainSealer {
+                override suspend fun seal(plain: String): ByteArray {
+                    delay(savingTakesMs)
+                    return PlainSealer.seal(plain)
+                }
+            }, EmptyCoroutineContext) { 7_000L },
         )
         val shown get() = vm.state.value.sessions.single().title
 
@@ -448,6 +455,22 @@ class SessionsViewModelTest {
         list.vm.refresh()
         advanceTimeBy(3_500)
         assertEquals("Old", list.shown)
+        list.lost = false
+        advanceTimeBy(15_000)
+        assertEquals("Last", list.shown)
+    }
+
+    @Test
+    fun aChangeIsStillReadWhenItsRowsAreCutShortOnTheWayToTheListByAReadThatIsLost() = runTest(dispatcher) {
+        val list = flakyList(open = true)
+        list.savingTakesMs = 3_000
+        list.change("Last")
+        advanceTimeBy(1_000)
+        // Read, but still being kept on the device: the list doesn't show it yet.
+        assertEquals("Old", list.shown)
+        list.lost = true
+        list.vm.refresh()
+        advanceTimeBy(500)
         list.lost = false
         advanceTimeBy(15_000)
         assertEquals("Last", list.shown)
