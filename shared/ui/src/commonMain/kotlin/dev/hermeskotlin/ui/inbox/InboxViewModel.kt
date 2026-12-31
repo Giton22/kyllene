@@ -404,7 +404,7 @@ class InboxViewModel(
     private val visible = MutableStateFlow(false)
 
     /** When the follow page's jobs are read, once it's opened ([chooseJobs]). */
-    private val jobReads = Rereads(connection, visible, JOBS_EVERY_MS)
+    private val jobReads = Rereads(connection, visible)
 
     /** Runs paged in from before the kept ones; only on the screen, never kept. */
     private var older: List<InboxRun> = emptyList()
@@ -946,8 +946,5 @@ class InboxViewModel(
 
         /** How long a run opened from a notification is waited for, while its push is stored. */
         const val OPEN_KEY_WAIT_MS = 10_000L
-
-        /** How often a run of changed jobs is read for the follow page. */
-        private const val JOBS_EVERY_MS = 5_000L
     }
 }

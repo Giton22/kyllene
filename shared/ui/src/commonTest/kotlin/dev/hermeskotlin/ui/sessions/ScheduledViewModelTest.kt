@@ -38,6 +38,10 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlin.coroutines.CoroutineContext
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
@@ -82,6 +86,12 @@ class ScheduledViewModelTest {
     }
 
     private var runsBody = """{"runs":[]}"""
+
+    /** The job `a1` read by itself, when it isn't as [jobsBody] has it, and how often it was. */
+    private var jobBody: String? = null
+    private var jobReads = 0
+    /** Holds the answer to that read until completed. */
+    private var jobGate: CompletableDeferred<Unit>? = null
 
     /** The gateway's events over the socket now open, for a test that connects ([viewModel]). */
     private var frames = Channel<String>(Channel.UNLIMITED)
@@ -131,6 +141,14 @@ class ScheduledViewModelTest {
                 request.url.encodedPath == "/api/cron/jobs" -> respond(jobs(request.url.host), HttpStatusCode.OK, json)
                 request.url.encodedPath == "/api/auth/ws-ticket" -> respond("""{"ticket":"T","ttl_seconds":30}""", HttpStatusCode.OK, json)
                 request.url.encodedPath.endsWith("/runs") -> respond(runsBody, HttpStatusCode.OK, json)
+                request.url.encodedPath == "/api/cron/jobs/a1" -> {
+                    jobReads++
+                    val body = jobBody ?: Json.parseToJsonElement(jobsBody).jsonArray.first { it.jsonObject["id"]?.jsonPrimitive?.content == "a1" }.toString()
+                    jobGate?.await()
+                    respond(body, HttpStatusCode.OK, json)
+                }
+                request.url.encodedPath == "/api/cron/jobs/a1/pause" ->
+                    respond("""{"id":"a1","name":"Briefing","state":"paused"}""", HttpStatusCode.OK, json)
                 else -> respond("""{"targets":[]}""", HttpStatusCode.OK, json)
             }
         }
@@ -226,7 +244,7 @@ class ScheduledViewModelTest {
         delay(10_000)
         jobsBody = "[]"
         event("cron.changed")
-        delay(1_000)
+        delay(51_000)
         assertEquals(2, reads)
         assertTrue(vm.state.value.jobs.isEmpty())
 
@@ -259,15 +277,46 @@ class ScheduledViewModelTest {
             event("sessions.changed")
             delay(2_000)
         }
-        assertEquals(3, reads)
+        assertEquals(2, reads)
 
         // What the last of them changed still comes, though nothing follows it.
         jobsBody = "[]"
         delay(60_000)
         assertTrue(vm.state.value.jobs.isEmpty())
-        assertEquals(4, reads)
+        assertEquals(3, reads)
         vm.setVisible(false)
         delay(600_000)
+        assertEquals(3, reads)
+    }
+
+    @Test
+    fun aBusySchedulerDoesNotReadAllJobsAtEachOfItsTicks() = aBusySchedulerReadsThemOnTheMinute(owner = null)
+
+    @Test
+    fun aBusySchedulerDoesNotReadAllOfABotsRoutinesAtEachOfItsTicks() =
+        aBusySchedulerReadsThemOnTheMinute(RoutineOwner("scribe", "Scribe"))
+
+    private fun aBusySchedulerReadsThemOnTheMinute(owner: RoutineOwner?) = runTest(dispatcher) {
+        var reads = 0
+        val vm = viewModel(connected = true) { reads++; delay(100); jobsBody }
+        vm.bind(gateway, owner)
+        vm.awaitLoaded()
+
+        // Two minutes of a tick and an agent's step every 2 s.
+        repeat(60) {
+            event("sessions.changed")
+            event("cron.changed")
+            delay(2_000)
+        }
+        assertEquals(2, reads)
+
+        // The user asks: read at once. So is the page opened again.
+        vm.refresh()
+        delay(500)
+        assertEquals(3, reads)
+        vm.setVisible(false)
+        vm.setVisible(true)
+        delay(500)
         assertEquals(4, reads)
     }
 
@@ -290,21 +339,73 @@ class ScheduledViewModelTest {
     fun aRunThatEndsBringsItsJobUpToDate() = runTest(dispatcher) {
         fun run(active: Boolean) = """{"runs":[{"id":"run1","source":"cron","started_at":1700000000,"is_active":$active}]}"""
         runsBody = run(active = true)
+        var reads = 0
+        val vm = viewModel(connected = true) { reads++; jobsBody }
+        vm.bind(gateway)
+        vm.awaitLoaded()
+        vm.openJob("a1")
+        delay(10_000)
+
+        // The run's session ends first, and the scheduler notes how it went after it.
+        runsBody = run(active = false)
+        event("sessions.changed")
+        delay(6_000)
+        assertFalse(vm.state.value.runs.single().isActive)
+        jobBody = """{"id":"a1","name":"Briefing","last_status":"error"}"""
+        event("cron.changed")
+        delay(6_000)
+        assertEquals("error", vm.state.value.openJob?.lastStatus)
+        // Only that job was read for it, not all of them.
+        assertEquals(1, reads)
+
+        // Closed, it isn't read any more.
+        val before = jobReads
+        vm.closeJob()
+        event("cron.changed")
+        delay(10_000)
+        assertEquals(before, jobReads)
+    }
+
+    @Test
+    fun aListAskedForBeforeTheOpenJobWasReadDoesNotUndoIt() = runTest(dispatcher) {
+        var slow = false
+        val vm = viewModel(connected = true) { jobsBody.also { if (slow) delay(20_000) } }
+        vm.bind(gateway)
+        vm.awaitLoaded()
+        vm.openJob("a1")
+        delay(1_000)
+        slow = true
+        vm.refresh()
+        delay(6_000)
+
+        jobBody = """{"id":"a1","name":"Briefing","last_status":"error"}"""
+        event("cron.changed")
+        delay(6_000)
+        assertEquals("error", vm.state.value.openJob?.lastStatus)
+        delay(20_000)
+        assertEquals("error", vm.state.value.openJob?.lastStatus)
+    }
+
+    @Test
+    fun anOpenJobAskedForBeforeItWasPausedIsNotUnpausedOnScreen() = runTest(dispatcher) {
         val vm = viewModel(connected = true)
         vm.bind(gateway)
         vm.awaitLoaded()
         vm.openJob("a1")
-        // The minute's read for changed sessions is behind it.
-        event("sessions.changed")
         delay(10_000)
 
-        // The gateway tells of a job of another profile only by its run's session.
-        runsBody = run(active = false)
-        jobsBody = """[{"id":"a1","name":"Briefing","profile":"work","last_status":"error"}]"""
-        event("sessions.changed")
-        delay(10_000)
-        assertFalse(vm.state.value.runs.single().isActive)
-        assertEquals("error", vm.state.value.openJob?.lastStatus)
+        val asked = CompletableDeferred<Unit>()
+        jobGate = asked
+        event("cron.changed")
+        delay(1_000)
+        vm.togglePaused()
+        delay(1_000)
+        assertTrue(vm.state.value.openJob!!.paused)
+        // The answer from before it comes in, and the next one takes a while.
+        jobGate = CompletableDeferred()
+        asked.complete(Unit)
+        delay(1_000)
+        assertTrue(vm.state.value.openJob!!.paused)
     }
 
     @Test

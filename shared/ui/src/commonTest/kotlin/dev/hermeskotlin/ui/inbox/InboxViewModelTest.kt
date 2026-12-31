@@ -113,6 +113,10 @@ class InboxViewModelTest {
         }
 
         fun sent(op: String) = sent.filter { it.startsWith("$op ") }
+
+        fun emit(type: String) {
+            inbound.trySend("""{"jsonrpc":"2.0","method":"event","params":{"type":"$type","payload":{}}}""")
+        }
     }
 
     private val disk = InMemoryKeyValueStore()
@@ -432,6 +436,35 @@ class InboxViewModelTest {
         vm.closeJobs()
         delay(600_000)
         assertEquals(opened + 2, jobReads)
+    }
+
+    @Test
+    fun aBusySchedulerDoesNotReadTheFollowPagesJobsAtEachOfItsTicks() = runTest(dispatcher) {
+        val socket = PluginGateway(CoroutineScope(dispatcher)) { arg ->
+            if (arg.startsWith("inbox")) """{"ok":true,"runs":[]}""" else """{"ok":true,"jobs":{},"failures":false,"default":"quiet"}"""
+        }
+        val vm = viewModel(socket)
+        vm.bind(one)
+        vm.setVisible(true)
+        vm.chooseJobs()
+        delay(1_000)
+        val opened = jobReads
+
+        // Two minutes of a tick every 2 s, in which a job goes.
+        jobsBody = """[{"id":"b","name":"B"}]"""
+        repeat(60) {
+            socket.emit("cron.changed")
+            delay(2_000)
+        }
+        assertEquals(opened + 2, jobReads)
+        assertEquals(listOf("b"), vm.state.value.jobs.map { it.id })
+
+        // Opened again, it's read at once.
+        jobsBody = """[{"id":"c","name":"C"}]"""
+        vm.closeJobs()
+        vm.chooseJobs()
+        delay(500)
+        assertEquals(listOf("c"), vm.state.value.jobs.map { it.id })
     }
 
     @Test

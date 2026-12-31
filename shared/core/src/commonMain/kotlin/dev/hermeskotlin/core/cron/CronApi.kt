@@ -154,9 +154,14 @@ class CronApi(private val client: HttpClient) {
     }.map { it.body<List<CronJob>>() }
 
     /**
-     * The sessions a job's runs produced, newest first. Here and below, [profile] names the store the job is
-     * in (the list's `profile`): a hint the gateway checks, which keeps a same-id job of another profile apart.
+     * One job as it is now. Here and below, [profile] names the store the job is in (the list's `profile`): a hint
+     * the gateway checks, which keeps a same-id job of another profile apart.
      */
+    suspend fun job(url: GatewayUrl, jobId: String, profile: String? = null): ApiResult<CronJob> = apiCall {
+        client.get(url.resolve("api/cron/jobs/${jobId.encodeURLPathPart()}")) { parameter("profile", profile) }
+    }.map { it.body<CronJob>() }
+
+    /** The sessions a job's runs produced, newest first. */
     suspend fun runs(url: GatewayUrl, jobId: String, limit: Int = 50, profile: String? = null): ApiResult<List<SessionSummary>> = apiCall {
         client.get(url.resolve("api/cron/jobs/${jobId.encodeURLPathPart()}/runs")) {
             parameter("limit", limit.coerceIn(1, 100))

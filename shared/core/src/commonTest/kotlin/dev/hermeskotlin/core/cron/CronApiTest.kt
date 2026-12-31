@@ -70,6 +70,17 @@ class CronApiTest {
     }
 
     @Test
+    fun oneJobIsReadFromTheStoreItIsIn() = runTest {
+        val api = CronApi(createHttpClient(MockEngine { request ->
+            assertEquals("/api/cron/jobs/a1", request.url.encodedPath)
+            assertEquals("profile=scribe", request.url.encodedQuery)
+            respond("""{"id":"a1","name":"Darts","last_status":"ok"}""", HttpStatusCode.OK, json)
+        }))
+
+        assertEquals("ok", assertIs<ApiResult.Success<CronJob>>(api.job(url, "a1", "scribe")).value.lastStatus)
+    }
+
+    @Test
     fun runsAcceptRawSqliteFlags() = runTest {
         val api = CronApi(createHttpClient(MockEngine { request ->
             assertEquals("/api/cron/jobs/a1/runs", request.url.encodedPath)

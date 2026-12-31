@@ -22,7 +22,6 @@ import dev.hermeskotlin.core.sessions.SessionSummary
 import dev.hermeskotlin.ui.Rereads
 import dev.hermeskotlin.ui.chat.ModelPickerState
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -31,7 +30,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.update
@@ -119,11 +117,16 @@ class ScheduledViewModel(
     private val visible = MutableStateFlow(false)
 
     /** Every job, each with its whole prompt, comes in one answer. */
-    private val jobReads = Rereads(connection, visible, CHANGES_EVERY_MS)
-    private val runReads = Rereads(connection, visible, CHANGES_EVERY_MS)
+    private val jobReads = Rereads(connection, visible)
+    /** The open job and its runs, a small answer that can follow each change. */
+    private val openJobReads = Rereads(connection, visible, OPEN_JOB_EVERY_MS)
 
     /** Counts the changes made here, so a list asked for before one can't undo it on screen. */
     private var changesHere = 0
+
+    /** Counts the reads that bring jobs, and which of them brought the open job, so an older list can't undo that. */
+    private var jobsAsked = 0
+    private var openJobAsked = 0
 
     /** Counts the times the form opened or closed, so a save that outlives its form can tell. */
     private var editorGeneration = 0
@@ -134,7 +137,7 @@ class ScheduledViewModel(
         }
         viewModelScope.launch {
             combine(bound, _state) { of, state -> of to state.openJobId }.distinctUntilChanged().collectLatest { (of, jobId) ->
-                if (of != null && jobId != null) runReads.follow { readRuns(of, jobId) }
+                if (of != null && jobId != null) openJobReads.follow { readOpenJob(of, jobId) }
             }
         }
         observeServerChanges()
@@ -162,12 +165,13 @@ class ScheduledViewModel(
     /** Refetches the jobs, and the open job's runs. */
     override fun refresh() {
         jobReads.now()
-        runReads.now()
+        openJobReads.now()
     }
 
     /** False when there was no answer, so it's asked again. */
     private suspend fun readJobs(of: Binding): Boolean {
         val changesBefore = changesHere
+        val asked = ++jobsAsked
         val result = api.jobs(of.gateway.gatewayUrl)
         if (bound.value != of) return true
         if (changesHere != changesBefore) {
@@ -177,7 +181,8 @@ class ScheduledViewModel(
         _state.update { state ->
             when (result) {
                 is ApiResult.Success -> state.copy(
-                    jobs = result.value.filter { of.owner == null || it.isRoutineOf(of.owner.profile) },
+                    jobs = result.value.filter { of.owner == null || it.isRoutineOf(of.owner.profile) }
+                        .replacing(state.openJob.takeIf { openJobAsked > asked }),
                     loading = false,
                     error = null,
                 )
@@ -194,7 +199,7 @@ class ScheduledViewModel(
 
     override fun openJob(jobId: String) {
         _state.update { it.copy(openJobId = jobId, runs = emptyList(), runsLoading = true, runsError = null) }
-        runReads.now()
+        openJobReads.now()
     }
 
     override fun closeJob() {
@@ -483,7 +488,7 @@ class ScheduledViewModel(
                 when (result) {
                     is ApiResult.Success -> state.copy(
                         busy = false,
-                        jobs = state.jobs.map { if (it.id == result.value.id) result.value else it },
+                        jobs = state.jobs.replacing(result.value),
                         message = success?.let { said(it) },
                     )
                     else -> state.copy(
@@ -493,16 +498,18 @@ class ScheduledViewModel(
                     )
                 }
             }
-            if (result is ApiResult.Success) runReads.now()
+            if (result is ApiResult.Success) openJobReads.now()
         }
     }
 
-    /** False when there was no answer, so it's asked again. */
-    private suspend fun readRuns(of: Binding, jobId: String): Boolean {
+    /**
+     * Reads the open job's runs, and the job itself, whose last and next run they move. False when there was no
+     * answer, so it's asked again.
+     */
+    private suspend fun readOpenJob(of: Binding, jobId: String): Boolean {
         val profile = _state.value.jobs.firstOrNull { it.id == jobId }?.profile
         val result = api.runs(of.gateway.gatewayUrl, jobId, profile = profile)
         if (bound.value != of || _state.value.openJobId != jobId) return true
-        val before = _state.value
         _state.update { state ->
             when (result) {
                 is ApiResult.Success -> state.copy(runs = result.value, runsLoading = false, runsError = null)
@@ -513,42 +520,40 @@ class ScheduledViewModel(
                 )
             }
         }
-        // A run that started or ended moved its job's last and next run too.
-        val known = before.runs.takeUnless { before.runsLoading }?.map { it.id to it.isActive }
-        if (known != null && result is ApiResult.Success && known != result.value.map { it.id to it.isActive }) jobReads.changed()
-        return result is ApiResult.Success || result == ApiResult.SessionExpired
+        if (result !is ApiResult.Success) return result == ApiResult.SessionExpired
+        val changesBefore = changesHere
+        val asked = ++jobsAsked
+        val job = api.job(of.gateway.gatewayUrl, jobId, profile).withProfile(profile)
+        // Without an answer the job is as the list has it, which is read again soon anyway.
+        if (job is ApiResult.Success && bound.value == of && changesHere == changesBefore) {
+            openJobAsked = asked
+            _state.update { it.copy(jobs = it.jobs.replacing(job.value)) }
+        }
+        return true
     }
 
     /**
      * A finished run shows up as a changed session, and a job added, edited or removed anywhere (the agent's cron
-     * tool, the CLI, Desktop) as `cron.changed`, which the gateway only says of the profile it runs as. A changed
-     * session is mostly an agent at work, every 2 s, so for those the whole job list is read once a minute.
+     * tool, the CLI, Desktop) as `cron.changed`, which the gateway only says of the profile it runs as. Both come
+     * every few seconds from a busy gateway, mostly for nothing the page shows: only the open job follows them closely.
      */
     private fun observeServerChanges() {
         viewModelScope.launch {
-            connection.events.filter { it.type == "cron.changed" }.collect {
+            connection.events.filter { it.type == "cron.changed" || it.type == "sessions.changed" }.collect {
                 jobReads.changed()
-                runReads.changed()
-            }
-        }
-        val sessions = connection.events.filter { it.type == "sessions.changed" }
-        viewModelScope.launch { sessions.collect { runReads.changed() } }
-        viewModelScope.launch {
-            sessions.conflate().collect {
-                jobReads.changed()
-                delay(JOBS_FOR_SESSIONS_EVERY_MS)
+                openJobReads.changed()
             }
         }
     }
 
     private companion object {
-        /** How often a run of changes is read. */
-        const val CHANGES_EVERY_MS = 5_000L
-
-        /** How often changed sessions read the jobs, as often as the sidebar reads the bots' routines. */
-        const val JOBS_FOR_SESSIONS_EVERY_MS = 60_000L
+        /** How often a run of changes is read for the open job. */
+        const val OPEN_JOB_EVERY_MS = 5_000L
     }
 }
+
+/** The list with [job] in the place of what it had of it. */
+private fun List<CronJob>.replacing(job: CronJob?): List<CronJob> = if (job == null) this else map { if (it.id == job.id) job else it }
 
 /**
  * Only the cross-profile list tags a job with its profile; a job sent back from a create or an action

@@ -35,8 +35,11 @@ object AppWindow {
 internal class Rereads(
     private val connection: GatewayConnection,
     showing: Flow<Boolean>,
-    /** How soon after a read a change ([changed]) is read; one that comes later than that is read at once. */
-    private val everyMs: Long,
+    /**
+     * How soon after a read a change ([changed]) is read; one that comes later than that is read at once. A busy
+     * gateway's scheduler and agents tell of one every few seconds, so by default it waits for the minute's read.
+     */
+    private val everyMs: Long = UNTOLD_MS,
 ) {
     private enum class Due { No, Soon, Now }
 
