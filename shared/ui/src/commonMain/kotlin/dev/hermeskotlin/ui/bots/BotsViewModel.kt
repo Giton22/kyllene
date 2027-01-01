@@ -37,6 +37,7 @@ import dev.hermeskotlin.core.connection.GatewayConnection
 import dev.hermeskotlin.core.gateway.GatewayUrl
 import dev.hermeskotlin.core.models.ModelOption
 import dev.hermeskotlin.core.models.ModelsApi
+import dev.hermeskotlin.ui.Rereads
 import dev.hermeskotlin.ui.chat.ModelPickerState
 import dev.hermeskotlin.ui.chat.PendingSwitch
 import dev.hermeskotlin.core.network.ApiResult
@@ -135,15 +136,19 @@ class BotsViewModel(
         failingRoutines(state.all, jobs)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_AFTER_MS), emptyMap())
 
-    /** When the routines were last read, in epoch ms; they're read less often than the roster. */
-    private var routinesReadAt = 0L
-    /** A `cron.changed` event arrived while idle, so routines must refresh on returning from idle. */
-    private var routinesPending = false
-    private var routineReads = 0L
     private var gatewayBinding = 0L
 
-    /** Whether the sidebar is on screen ([setVisible]); it stays composed while closed. */
+    /** Whether the bots' side of the sidebar can be on screen ([setVisible]); it stays composed while closed. */
     private val visible = MutableStateFlow(false)
+
+    /** Whether the sidebar's tabs are on screen: the Bots tab's count shows on Hub too, which covers the bots. */
+    private val tabsVisible = MutableStateFlow(false)
+
+    /**
+     * When [routineJobs] are read. The answer holds every job with its whole prompt, and only the sidebar shows what
+     * comes of it, for the bots it lists.
+     */
+    private val routines = Rereads(connection, combine(tabsVisible, _state) { shown, state -> shown && state.all.isNotEmpty() })
 
     /** A Desktop room's copy fills the content area ([setDesktopRoomOpen]); it is read from the roster. */
     private val desktopRoomOpen = MutableStateFlow(false)
@@ -152,7 +157,7 @@ class BotsViewModel(
      * The bots needing the user, most pressing first: the Needs-you section. Worked out only while the
      * sidebar shows, since that asks the gateway for live statuses; hidden, the last list stands.
      */
-    val needsYou: StateFlow<List<NeedsYou>> = visible.flatMapLatest { shown ->
+    val needsYou: StateFlow<List<NeedsYou>> = tabsVisible.flatMapLatest { shown ->
         if (!shown) return@flatMapLatest emptyFlow()
         combine(_state, attention.waiting, troubles, routineJobs) { state, waiting, troubles, jobs ->
             needsYou(state.all, waiting, troubles, failingRoutines(state.all, jobs))
@@ -197,14 +202,14 @@ class BotsViewModel(
         // the gateway reports, and slowly besides.
         viewModelScope.launch {
             // The Bots badge is visible on other tabs too. Keep refreshing while it shows a routine alert.
-            val watchRoster = combine(_mode, failingRoutines) { mode, routines ->
-                mode == SidebarMode.Bots || routines.isNotEmpty()
+            val watchRoster = combine(visible, tabsVisible, _mode, failingRoutines) { shown, tabs, mode, routines ->
+                shown && mode == SidebarMode.Bots || tabs && routines.isNotEmpty()
             }.distinctUntilChanged()
             val linkActive = combine(connection.state, connection.idle) { conn, idle ->
                 conn is ConnectionState.Connected && !idle
             }.distinctUntilChanged()
-            combine(gateway, visible, watchRoster, desktopRoomOpen, linkActive) { url, shown, watch, desktop, ready ->
-                url != null && (shown && watch || desktop) && ready
+            combine(gateway, watchRoster, desktopRoomOpen, linkActive) { url, watch, desktop, ready ->
+                url != null && (watch || desktop) && ready
             }.distinctUntilChanged().collectLatest { live ->
                 while (live) {
                     refreshNow()
@@ -243,16 +248,13 @@ class BotsViewModel(
                 _state.update { it.copy(unread = it.unread - name) }
             }
         }
-        // A job changed (the launch store's jobs only; others are read on the minute): no waiting a minute.
+        // A job changed. The scheduler's own ticks say so too, every few seconds on a busy gateway, so the sidebar
+        // reads them on the minute, like the other profiles' jobs, which have no event. Closed, it reads as it opens.
         viewModelScope.launch {
-            connection.events.filter { it.type == "cron.changed" }.debounce(EVENT_DEBOUNCE_MS).collect {
-                if (connection.idle.value) {
-                    routinesReadAt = 0L
-                    routinesPending = true
-                } else {
-                    refreshRoutines()
-                }
-            }
+            connection.events.filter { it.type == "cron.changed" }.collect { routines.changed() }
+        }
+        viewModelScope.launch {
+            gateway.collectLatest { url -> if (url != null) routines.follow { readRoutines(url) } }
         }
         // Chats name bots too (their messages to each other), so the roster is read once per connection
         // even while the Chats side shows. A new socket has to be asked to watch the bots again.
@@ -267,9 +269,7 @@ class BotsViewModel(
             }
                 .distinctUntilChanged()
                 .collect { ready ->
-                    if (!ready) return@collect
-                    if (_state.value.all.isEmpty()) refreshNow()
-                    else if (routinesPending) refreshRoutines()
+                    if (ready && _state.value.all.isEmpty()) refreshNow()
                 }
         }
         // On session-authority gateways, each bot is its own profile authority: keep them in the live poll
@@ -299,9 +299,6 @@ class BotsViewModel(
         gateway.value = url
         _state.value = BotsUiState()
         routineJobs.value = emptyList()
-        routineReads++
-        routinesReadAt = 0L
-        routinesPending = false
         _avatars.value = emptyMap()
         avatarsAsked.clear()
         watched.clear()
@@ -313,8 +310,10 @@ class BotsViewModel(
         }
     }
 
-    fun setVisible(shown: Boolean) {
-        visible.value = shown
+    /** Whether the sidebar is on screen, and whether it's [onHub] there. */
+    fun setVisible(shown: Boolean, onHub: Boolean = false) {
+        visible.value = shown && !onHub
+        tabsVisible.value = shown
     }
 
     fun setDesktopRoomOpen(open: Boolean) {
@@ -365,11 +364,7 @@ class BotsViewModel(
     }
 
     /** Reads the routines again now, e.g. after the user fixed, paused or removed one. */
-    fun refreshRoutines() {
-        val url = gateway.value ?: return
-        routinesReadAt = 0L
-        viewModelScope.launch { readRoutines(url) }
-    }
+    fun refreshRoutines() = routines.now()
 
     /**
      * Finds [bot]'s chat (starting it when the bot has never had one) and hands its stored id to [onOpened],
@@ -698,7 +693,6 @@ class BotsViewModel(
             watch(ordered)
             unreadRefreshes.trySend(url)
             health.checkOnce(ordered.map { it.name })
-            readRoutines(url)
         } catch (e: CancellationException) {
             throw e
         } catch (e: RpcException) {
@@ -717,15 +711,12 @@ class BotsViewModel(
         rosterShown = rosterReads + 1
     }
 
-    /** Finds each bot's failing routine, at most once a minute; a failed read keeps what was known. */
-    private suspend fun readRoutines(url: GatewayUrl) {
-        val now = Clock.System.now().toEpochMilliseconds()
-        if (now - routinesReadAt < ROUTINES_EVERY_MS) return
-        routinesReadAt = now
-        routinesPending = false
-        val read = ++routineReads
-        val jobs = (cron.jobs(url) as? ApiResult.Success)?.value ?: return
-        if (gateway.value == url && read == routineReads) routineJobs.value = jobs
+    /** Finds each bot's failing routine; a failed read keeps what was known, and says false to be tried again. */
+    private suspend fun readRoutines(url: GatewayUrl): Boolean {
+        val jobs = cron.jobs(url)
+        if (gateway.value != url) return true
+        if (jobs is ApiResult.Success) routineJobs.value = jobs.value
+        return jobs is ApiResult.Success || jobs == ApiResult.SessionExpired
     }
 
     private fun BotsUiState.regroup(ordered: List<Bot>): BotsUiState {
@@ -838,7 +829,6 @@ class BotsViewModel(
         const val POLL_MS = 30_000L
         const val EVENT_DEBOUNCE_MS = 400L
         const val UNREAD_HISTORY_PAGE_LIMIT = 5
-        const val ROUTINES_EVERY_MS = 60_000L
 
         /** Brief gaps (a screen rotating) keep the inbox collected; collecting it asks the gateway for live statuses. */
         const val STOP_AFTER_MS = 5_000L

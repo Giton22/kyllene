@@ -1,6 +1,7 @@
 package dev.hermeskotlin.ui.inbox
 
 import androidx.lifecycle.ViewModel
+import dev.hermeskotlin.ui.Rereads
 import dev.hermeskotlin.ui.isDesktop
 import dev.hermeskotlin.ui.resources.*
 import org.jetbrains.compose.resources.StringResource
@@ -37,6 +38,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.filter
@@ -399,7 +401,10 @@ class InboxViewModel(
     private var saves = 0
 
     /** The page shows, in an open sidebar: only then does it ask the gateway again by itself. */
-    private var visible = false
+    private val visible = MutableStateFlow(false)
+
+    /** When the follow page's jobs are read, once it's opened ([chooseJobs]). */
+    private val jobReads = Rereads(connection, visible)
 
     /** Runs paged in from before the kept ones; only on the screen, never kept. */
     private var older: List<InboxRun> = emptyList()
@@ -432,11 +437,15 @@ class InboxViewModel(
                 .debounce(1_000)
                 .collect { if (idle()) load(quiet = true) }
         }
+        viewModelScope.launch {
+            _state.map { it.choosing }.distinctUntilChanged().collectLatest { if (it) jobReads.follow(::readJobs) }
+        }
+        viewModelScope.launch { connection.events.filter { it.type == "cron.changed" }.collect { jobReads.changed() } }
         // Opened while the socket was still coming up: look once it is there. The follow page too, which waits
         // with its controls off until what this phone follows has been read.
         viewModelScope.launch {
             connection.state.map { it is ConnectionState.Connected }.distinctUntilChanged().collect { connected ->
-                if (connected && visible && gateway != null) lookAgain()
+                if (connected && visible.value && gateway != null) lookAgain()
             }
         }
         viewModelScope.launch {
@@ -480,8 +489,9 @@ class InboxViewModel(
 
     /** Whether the page shows; it reads the gateway again when it comes into sight. */
     fun setVisible(visible: Boolean) {
-        val was = this.visible
-        this.visible = visible
+        val was = this.visible.value
+        if (visible && !was) jobReads.now()
+        this.visible.value = visible
         if (!visible) {
             // A chat asked for out of sight would open by itself later, the next time the Inbox shows.
             fetchJob?.cancel()
@@ -491,13 +501,13 @@ class InboxViewModel(
     }
 
     /**
-     * Reads the list again, and the follow page when it waits for what this phone follows (it was opened
-     * offline, or out of sight when the socket came back): the jobs too, which may not have loaded either.
+     * Reads the list again, and what this phone follows when the follow page waits for it (it was opened offline, or
+     * out of sight when the socket came back).
      */
     private fun lookAgain() {
         load(quiet = _state.value.runs.isNotEmpty())
         val s = _state.value
-        if (s.choosing && !s.followingLoaded && !s.saving && followJob?.isActive != true) chooseJobs()
+        if (s.choosing && !s.followingLoaded && !s.saving && followJob?.isActive != true) readFollowing()
     }
 
     fun refresh() = load()
@@ -548,7 +558,7 @@ class InboxViewModel(
     fun dismissMessage() = _state.update { it.copy(message = null) }
 
     /** Nothing open over the list, and the list in sight: a background look won't get in the way. */
-    private fun idle(): Boolean = visible && gateway != null && _state.value.open == null && !_state.value.choosing
+    private fun idle(): Boolean = visible.value && gateway != null && _state.value.open == null && !_state.value.choosing
 
     private fun load(quiet: Boolean = false) {
         if (gateway == null) return
@@ -821,22 +831,33 @@ class InboxViewModel(
 
     /** Opens the follow page: every job, and how each reaches the Inbox now. */
     override fun chooseJobs() {
-        val url = gateway?.gatewayUrl ?: return
-        val gen = generation
+        if (gateway == null) return
         _state.update { it.copy(choosing = true, jobsLoading = it.jobs.isEmpty(), followingError = null) }
-        followJob?.cancel()
-        followJob = viewModelScope.launch {
-            val jobs = cron.jobs(url)
-            if (gen != generation) return@launch
-            _state.update {
-                it.copy(
-                    jobs = (jobs as? ApiResult.Success)?.value?.sortedBy { job -> job.displayName.lowercase() } ?: it.jobs,
-                    jobsLoading = false,
-                    message = if (jobs !is ApiResult.Success) words(Res.string.inbox_jobs_load_failed) else it.message,
-                )
-            }
-            readFollowing(gen)
+        jobReads.now()
+        readFollowing()
+    }
+
+    /** Reads the follow page's jobs; false when there was no answer, so it's asked again. */
+    private suspend fun readJobs(): Boolean {
+        val url = gateway?.gatewayUrl ?: return true
+        val gen = generation
+        val jobs = cron.jobs(url)
+        if (gen != generation) return true
+        _state.update {
+            it.copy(
+                jobs = (jobs as? ApiResult.Success)?.value?.sortedBy { job -> job.displayName.lowercase() } ?: it.jobs,
+                jobsLoading = false,
+                // Said once, not each time it's tried again.
+                message = if (jobs !is ApiResult.Success && it.jobsLoading) words(Res.string.inbox_jobs_load_failed) else it.message,
+            )
         }
+        return jobs is ApiResult.Success || jobs == ApiResult.SessionExpired
+    }
+
+    private fun readFollowing() {
+        val gen = generation
+        followJob?.cancel()
+        followJob = viewModelScope.launch { readFollowing(gen) }
     }
 
     /**

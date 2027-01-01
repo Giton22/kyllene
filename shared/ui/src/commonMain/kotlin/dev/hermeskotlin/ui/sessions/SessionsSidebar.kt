@@ -407,6 +407,14 @@ fun SessionsSidebar(
         viewModel.setVisible(visible)
         rooms.setVisible(visible)
     }
+    // Gone altogether, e.g. while a gateway is added: the view models stay, and would go on asking the last one.
+    DisposableEffect(viewModel, rooms, bots) {
+        onDispose {
+            viewModel.setVisible(false)
+            rooms.setVisible(false)
+            bots.setVisible(false)
+        }
+    }
     val connection by viewModel.connectionState.collectAsStateWithLifecycle()
     val user by viewModel.user.collectAsStateWithLifecycle()
     val roster by viewModel.roster.collectAsStateWithLifecycle()
@@ -572,9 +580,9 @@ fun SessionsSidebar(
 
     val showHubTab = navPages.isNotEmpty()
     LaunchedEffect(showHubTab) { if (!showHubTab) hubOpen = false }
-    // The Bots tab cannot show while Hub is open.
+    // The bots cannot show while Hub is open, but the Bots tab still counts the ones that need the user.
     LaunchedEffect(visible, hubOpen, showHubTab) {
-        bots.setVisible(visible && !(hubOpen && showHubTab))
+        bots.setVisible(visible, onHub = hubOpen && showHubTab)
     }
     val sidebarTab = when {
         hubOpen && showHubTab -> MobileSidebarTab.Hub
