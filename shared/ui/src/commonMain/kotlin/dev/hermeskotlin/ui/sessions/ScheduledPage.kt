@@ -365,7 +365,7 @@ internal fun ScheduledView(
     }
 
     Dialog(
-        visible = state.confirmingDelete,
+        visible = state.confirmingDelete && job != null,
         onDismissRequest = actions::cancelDelete,
         title = stringResource(if (routines) Res.string.sessions_delete_routine_title else Res.string.sessions_delete_job_title),
         message = stringResource(Res.string.sessions_delete_job_detail, job?.displayName.orEmpty()),

@@ -74,6 +74,7 @@ class ScheduledViewModelTest {
     private var createdBody: String? = null
     private var updatedBody: String? = null
     private var updatedQuery: String? = null
+    private var deletedQuery: String? = null
 
     private var page: ScheduledViewModel? = null
 
@@ -130,6 +131,7 @@ class ScheduledViewModelTest {
                     }
                 }
                 request.method == HttpMethod.Delete -> {
+                    deletedQuery = request.url.encodedQuery
                     deleteGate.await()
                     respond("{}", HttpStatusCode.OK, json)
                 }
@@ -464,6 +466,80 @@ class ScheduledViewModelTest {
         assertNull(updatedBody)
         assertNotNull(vm.state.value.editor?.error)
         assertEquals("Only for scribe", vm.prompt.text.toString())
+    }
+
+    @Test
+    fun aRoutineThatWentToAnotherBotIsNotSavedOverFromThePageOfEveryJob() = runTest(dispatcher) {
+        val vm = saveScribesBriefOnce(scribesBrief.replace("[bot:scribe]", "[bot:reader]"), owner = null)
+        assertNull(updatedBody)
+        assertNotNull(vm.state.value.editor?.error)
+    }
+
+    @Test
+    fun aListAskedForBeforeTheRoutineWentToAnotherBotDoesNotBringItBack() = runTest(dispatcher) {
+        val held = CompletableDeferred<Unit>()
+        val next = CompletableDeferred<Unit>()
+        var reads = 0
+        jobsBody = "[$scribesBrief]"
+        val vm = viewModel(connected = true) { jobsBody.also { when (++reads) { 2 -> held.await(); 3 -> next.await() } } }
+        vm.bind(gateway, RoutineOwner("scribe", "Scribe"))
+        vm.awaitLoaded()
+        vm.openJob("a1")
+        delay(1_000)
+        vm.editJob()
+        vm.prompt.setTextAndPlaceCursorAtEnd("Only for scribe")
+        vm.refresh()
+        delay(1_000)
+        assertEquals(2, reads)
+
+        jobsBody = jobsBody.replace("[bot:scribe]", "[bot:reader]")
+        event("cron.changed")
+        delay(8_000)
+        assertNull(vm.state.value.openJob)
+        held.complete(Unit)
+        delay(1_000)
+        assertNull(vm.state.value.openJob)
+        vm.saveJob()
+        delay(1_000)
+        assertNull(updatedBody)
+        next.complete(Unit)
+    }
+
+    /** Asks to delete the open job, which turns into [now] before that is confirmed. */
+    private suspend fun TestScope.deleteOnceItIs(now: String): ScheduledViewModel {
+        jobsBody = "[$scribesBrief]"
+        deleteGate.complete(Unit)
+        val vm = viewModel(connected = true)
+        vm.bind(gateway)
+        vm.awaitLoaded()
+        vm.openJob("a1")
+        delay(1_000)
+        vm.askDelete()
+        jobsBody = "[$now]"
+        event("cron.changed")
+        delay(8_000)
+        vm.deleteJob()
+        delay(1_000)
+        return vm
+    }
+
+    @Test
+    fun aDeleteThatWaitedToBeConfirmedIsOfTheJobItAskedAbout() = runTest(dispatcher) {
+        val vm = deleteOnceItIs(scribesBrief)
+        assertEquals("profile=default", deletedQuery)
+        assertTrue(vm.state.value.jobs.isEmpty())
+    }
+
+    @Test
+    fun aCopyThatTookTheJobsPlaceIsNotDeletedForIt() = runTest(dispatcher) {
+        val vm = deleteOnceItIs(scribesBrief.replace("\"default\"", "\"archive\""))
+        assertNull(deletedQuery)
+        assertFalse(vm.state.value.confirmingDelete)
+        assertFalse(vm.state.value.busy)
+        vm.togglePaused()
+        vm.runNow()
+        assertFalse(vm.state.value.busy)
+        assertEquals("archive", vm.state.value.jobs.single().profile)
     }
 
     @Test

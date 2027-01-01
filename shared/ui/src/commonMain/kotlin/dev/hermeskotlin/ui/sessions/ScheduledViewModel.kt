@@ -11,6 +11,7 @@ import dev.hermeskotlin.core.cron.CronJobDraft
 import dev.hermeskotlin.core.cron.DeliveryTarget
 import dev.hermeskotlin.core.cron.Routines
 import dev.hermeskotlin.core.cron.isRoutineOf
+import dev.hermeskotlin.core.cron.isSameAs
 import dev.hermeskotlin.core.cron.routineTitle
 import dev.hermeskotlin.core.gateway.GatewayUrl
 import dev.hermeskotlin.core.models.ModelOption
@@ -44,6 +45,8 @@ data class ScheduledUiState(
     val error: String? = null,
     /** The job whose page is open; null shows the job list. */
     val openJobId: String? = null,
+    /** That job as it was opened: whatever takes its id later is another ([isSameAs]). Null until its list is there. */
+    val openedAs: CronJob? = null,
     val runs: List<SessionSummary> = emptyList(),
     val runsLoading: Boolean = false,
     val runsError: String? = null,
@@ -57,15 +60,15 @@ data class ScheduledUiState(
     /** The open job is waiting for its delete to be confirmed. */
     val confirmingDelete: Boolean = false,
 ) {
-    val openJob: CronJob? get() = jobs.firstOrNull { it.id == openJobId }
+    val openJob: CronJob? get() = jobs.firstOrNull { if (openedAs != null) it.isSameAs(openedAs) else it.id == openJobId }
 }
 
 /** The job form's state outside its three text fields, which live on the view model. */
 data class JobEditor(
     /** Null for a new job. */
     val jobId: String? = null,
-    /** The profile whose store that job is in: a copy of it in another's has the same id. */
-    val profile: String? = null,
+    /** That job as the form opened on it: whatever takes its id later is another ([isSameAs]). */
+    val job: CronJob? = null,
     val deliver: String = LOCAL_DELIVERY.id,
     /** The model its runs use, and its provider; null runs them on the profile's default. */
     val model: String? = null,
@@ -126,10 +129,14 @@ class ScheduledViewModel(
     /** Counts the changes made here, so a list asked for before one can't undo it on screen. */
     private var changesHere = 0
 
-    /** Counts the reads that bring jobs, and which of them brought the list and the open job, so an older one can't undo a newer. */
+    /** Counts the reads that bring jobs, and which of them brought the list, so an older answer can't undo a newer. */
     private var jobsAsked = 0
     private var listAsked = 0
-    private var openJobAsked = 0
+
+    /** What a job's own read brought since the list was last asked for: [job], or null when [of] is gone. */
+    private class OwnRead(val asked: Int, val of: CronJob, val job: CronJob?)
+
+    private val ownReads = mutableMapOf<String, OwnRead>()
 
     /** Counts the times the form opened or closed, so a save that outlives its form can tell. */
     private var editorGeneration = 0
@@ -150,6 +157,7 @@ class ScheduledViewModel(
         val of = Binding(gateway, owner)
         if (bound.value == of) return
         editorGeneration++
+        ownReads.clear()
         _state.value = ScheduledUiState()
         _modelPicker.value = ModelPickerState()
         modelsOf = null
@@ -181,15 +189,24 @@ class ScheduledViewModel(
             jobReads.now()
             return true
         }
-        if (result is ApiResult.Success) listAsked = asked
+        if (result is ApiResult.Success) {
+            listAsked = asked
+            ownReads.values.removeAll { it.asked < asked }
+        }
         _state.update { state ->
             when (result) {
-                is ApiResult.Success -> state.copy(
-                    jobs = result.value.filter { of.owner == null || it.isRoutineOf(of.owner.profile) }
-                        .replacing(state.openJob.takeIf { openJobAsked > asked }),
-                    loading = false,
-                    error = null,
-                )
+                is ApiResult.Success -> {
+                    val jobs = result.value.filter { of.owner == null || it.isRoutineOf(of.owner.profile) }.mapNotNull { job ->
+                        val own = ownReads[job.id]?.takeIf { job.isSameAs(it.of) }
+                        if (own == null) job else own.job
+                    }
+                    state.copy(
+                        jobs = jobs,
+                        openedAs = state.openedAs ?: jobs.firstOrNull { it.id == state.openJobId },
+                        loading = false,
+                        error = null,
+                    )
+                }
                 else -> state.copy(
                     loading = false,
                     error = result.errorMessage.takeIf { state.jobs.isEmpty() },
@@ -202,12 +219,21 @@ class ScheduledViewModel(
     }
 
     override fun openJob(jobId: String) {
-        _state.update { it.copy(openJobId = jobId, runs = emptyList(), runsLoading = true, runsError = null) }
+        _state.update { state ->
+            state.copy(
+                openJobId = jobId,
+                openedAs = state.jobs.firstOrNull { it.id == jobId },
+                confirmingDelete = false,
+                runs = emptyList(),
+                runsLoading = true,
+                runsError = null,
+            )
+        }
         openJobReads.now()
     }
 
     override fun closeJob() {
-        _state.update { it.copy(openJobId = null, runs = emptyList(), runsLoading = false, runsError = null) }
+        _state.update { it.copy(openJobId = null, openedAs = null, runs = emptyList(), runsLoading = false, runsError = null) }
     }
 
     override fun togglePaused() {
@@ -249,7 +275,7 @@ class ScheduledViewModel(
         // A provider or endpoint without a model still pins the job's runs, so the form shows it and can clear it.
         val editor = JobEditor(
             jobId = job.id,
-            profile = job.profile,
+            job = job,
             deliver = job.deliver ?: LOCAL_DELIVERY.id,
             model = job.model.orNone(),
             provider = job.provider.orNone(),
@@ -294,7 +320,7 @@ class ScheduledViewModel(
     /** Reads the models of the profile the open form's job runs as (its own, or this page's bot for a new one). */
     fun loadModels() {
         val editor = _state.value.editor ?: return
-        val profile = editor.jobId?.let { id -> _state.value.jobs.firstOrNull { it.id == id }?.profile } ?: owner?.profile
+        val profile = editor.job?.profile ?: owner?.profile
         val generation = editorGeneration
         // Another profile's list mustn't show while this one's loads.
         if (modelsOf != profile) _modelPicker.value = ModelPickerState()
@@ -329,7 +355,7 @@ class ScheduledViewModel(
         val url = gateway?.gatewayUrl ?: return
         val editor = _state.value.editor ?: return
         if (editor.saving) return
-        val existing = editor.jobId?.let { id -> _state.value.jobs.firstOrNull { it.id == id && it.isInStoreOf(editor.profile) } }
+        val existing = editor.job?.let { job -> _state.value.jobs.firstOrNull { it.isSameAs(job) } }
         val title = name.text.toString().trim()
         // Whose routine it is, when it's one: kept from the job, or this page's bot for a new one.
         val routineOf = existing?.let { Routines.taggedBot(it.name) } ?: owner?.profile?.takeIf { existing == null }
@@ -402,12 +428,13 @@ class ScheduledViewModel(
                                 editor = null,
                                 jobs = jobs,
                                 openJobId = saved.id,
+                                openedAs = saved,
                                 runs = if (state.openJobId == saved.id) state.runs else emptyList(),
                                 runsLoading = state.openJobId != saved.id || state.runsLoading,
                                 message = message,
                             )
                         } else {
-                            state.copy(jobs = jobs, message = message)
+                            state.copy(jobs = jobs, openedAs = if (existing != null && state.openedAs?.isSameAs(existing) == true) saved else state.openedAs, message = message)
                         }
                     }
                     else -> if (formOpen) {
@@ -433,20 +460,21 @@ class ScheduledViewModel(
     override fun deleteJob() {
         val url = gateway?.gatewayUrl ?: return
         val owner = owner
-        val job = _state.value.openJob ?: return
-        _state.update { it.copy(confirmingDelete = false, busy = true) }
+        val job = _state.value.openJob
+        _state.update { it.copy(confirmingDelete = false, busy = it.busy || job != null) }
+        if (job == null) return
         viewModelScope.launch {
             val result = api.delete(url, job.id, job.profile)
             if (gateway?.gatewayUrl != url || this@ScheduledViewModel.owner != owner) return@launch
             if (result is ApiResult.Success) {
                 changesHere++
-                if (_state.value.openJobId == job.id) closeJob()
+                if (_state.value.openedAs?.isSameAs(job) == true) closeJob()
             }
             _state.update { state ->
                 when (result) {
                     is ApiResult.Success -> state.copy(
                         busy = false,
-                        jobs = state.jobs.filterNot { it.id == job.id },
+                        jobs = state.jobs.filterNot { it.isSameAs(job) },
                         message = said(if (owner != null) Res.string.sessions_routine_deleted else Res.string.sessions_job_deleted),
                     )
                     else -> state.copy(
@@ -512,9 +540,12 @@ class ScheduledViewModel(
      * answer, so it's asked again.
      */
     private suspend fun readOpenJob(of: Binding, jobId: String): Boolean {
-        val profile = _state.value.jobs.firstOrNull { it.id == jobId }?.profile
+        val opened = _state.value.openedAs
+        // Gone, and the runs under its id may be another's.
+        if (opened != null && _state.value.openJob == null) return true
+        val profile = opened?.profile
         val result = api.runs(of.gateway.gatewayUrl, jobId, profile = profile)
-        if (bound.value != of || _state.value.openJobId != jobId) return true
+        if (bound.value != of || _state.value.openJobId != jobId || opened != null && _state.value.openJob == null) return true
         _state.update { state ->
             when (result) {
                 is ApiResult.Success -> state.copy(runs = result.value, runsLoading = false, runsError = null)
@@ -526,20 +557,17 @@ class ScheduledViewModel(
             }
         }
         if (result !is ApiResult.Success) return result == ApiResult.SessionExpired
+        val known = _state.value.openJob ?: return true
         val changesBefore = changesHere
         val asked = ++jobsAsked
-        val job = api.job(of.gateway.gatewayUrl, jobId, profile).withProfile(profile)
+        val job = api.job(of.gateway.gatewayUrl, jobId, known.profile).withProfile(known.profile)
         // Without an answer the job is as the list has it, which is read again soon anyway; as it is with a newer list.
         if (job !is ApiResult.Success || bound.value != of || changesHere != changesBefore || listAsked > asked) return true
-        if (job.value.isInStoreOf(profile) && (of.owner == null || job.value.isRoutineOf(of.owner.profile))) {
-            openJobAsked = asked
-            _state.update { it.copy(jobs = it.jobs.replacing(job.value)) }
-        } else if (_state.value.jobs.any { it.id == jobId }) {
-            // The id is another's by now (the job went to another bot, or only a copy in another store is left): the one
-            // shown here is gone, and nothing done to it may reach that one.
-            _state.update { state -> state.copy(jobs = state.jobs.filterNot { it.id == jobId }) }
-            jobReads.now()
-        }
+        // The id can be another's by now: the job went to another bot, or only a copy in another store is left.
+        val own = OwnRead(asked, known, job.value.takeIf { it.isSameAs(known) })
+        ownReads[jobId] = own
+        _state.update { state -> state.copy(jobs = state.jobs.mapNotNull { if (it.isSameAs(known)) own.job else it }) }
+        if (own.job == null) jobReads.now()
         return true
     }
 
@@ -563,12 +591,8 @@ class ScheduledViewModel(
     }
 }
 
-/** Whether the job may be in [profile]'s store; an older gateway doesn't say whose it is in. */
-private fun CronJob.isInStoreOf(profile: String?): Boolean =
-    this.profile == null || profile == null || this.profile.equals(profile, ignoreCase = true)
-
 /** The list with [job] in the place of what it had of it. */
-private fun List<CronJob>.replacing(job: CronJob?): List<CronJob> = if (job == null) this else map { if (it.id == job.id) job else it }
+private fun List<CronJob>.replacing(job: CronJob): List<CronJob> = map { if (it.isSameAs(job)) job else it }
 
 /**
  * Only the cross-profile list tags a job with its profile; a job sent back from a create or an action

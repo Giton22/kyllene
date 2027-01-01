@@ -42,6 +42,18 @@ fun CronJob.isRoutineOf(bot: String): Boolean {
     return owner.equals(bot, ignoreCase = true)
 }
 
+/**
+ * Whether the job is still [other], read at another time. An id alone doesn't say: a profile copied from another has its
+ * jobs' ids too, and a routine in the launch profile's store can go to another bot by its tag. An older gateway doesn't
+ * say whose store a job is in.
+ */
+fun CronJob.isSameAs(other: CronJob): Boolean {
+    if (id != other.id) return false
+    if (profile != null && other.profile != null && !profile.equals(other.profile, ignoreCase = true)) return false
+    val store = profile ?: other.profile ?: Routines.DEFAULT_PROFILE
+    return store != Routines.DEFAULT_PROFILE || Routines.taggedBot(name) == Routines.taggedBot(other.name)
+}
+
 /** Why a job isn't doing what it's set to do, in a line; null while it's fine. */
 val CronJob.problem: String? get() {
     val previousRunProblem = runProblem
