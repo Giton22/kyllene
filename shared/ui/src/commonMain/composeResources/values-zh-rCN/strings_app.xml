@@ -252,12 +252,13 @@
     <string name="connect_add_gateway">添加网关</string>
     <string name="connect_add_gateway_detail">连接到另一个 Hermes Agent 网关。你已保存的网关仍保持登录。</string>
     <string name="connect_address">网关地址</string>
-    <string name="connect_address_detail">你的 hermes dashboard 运行的位置：局域网、Tailscale 或 HTTPS。</string>
+    <string name="connect_address_detail">Hermes 运行的位置：局域网、Tailscale 或 HTTPS。hermes webapp 的端口是 9120，hermes dashboard 的端口是 9119。</string>
     <string name="connect_url_required">需要填写网关 URL。</string>
     <string name="connect_url_scheme">网关 URL 必须以 http:// 或 https:// 开头，而不是 %1$s</string>
     <string name="connect_url_invalid">网关 URL 无效：%1$s</string>
     <string name="connect_url_no_host">网关 URL 缺少主机。</string>
-    <string name="connect_start_dashboard">如果控制台还没运行，请在服务器上运行：</string>
+    <string name="connect_start_dashboard">如果 Hermes 还没有设置为允许其他设备访问，请在服务器上依次运行：</string>
+    <string name="connect_start_dashboard_legacy">如果 Hermes 版本低于 1.0，请改为运行：</string>
     <string name="connect_exposed">此地址不是私有地址，也没有使用 https://，你的密码和对话会以未加密的方式经过互联网。请使用 https://、Tailscale 或你自己的网络。</string>
     <string name="connect_which_address">我该用哪个地址？</string>
     <string name="connect_behind_access">在 Cloudflare Access 之后？</string>
@@ -300,14 +301,14 @@
     <string name="connect_sign_in_unsupported">不支持</string>
     <string name="connect_profiles">配置</string>
     <string name="connect_no_sign_in">没有应用可用的登录方式</string>
-    <string name="connect_no_sign_in_detail">此控制台既不提供用户名密码登录，也不提供浏览器登录。请更新 Hermes，或在服务器上设置用户名密码登录。</string>
+    <string name="connect_no_sign_in_detail">此控制台既不提供用户名密码登录，也不提供浏览器登录。请更新 Hermes，或在服务器上设置用户名密码登录。如果是 Hermes 1.0 或更高版本，请在服务器上运行 hermes webapp password，然后重启网关。</string>
     <string name="connect_auth_off">登录保护已关闭</string>
-    <string name="connect_auth_off_detail">控制台只监听回环地址，所以其他设备无法对话。请用 --host 0.0.0.0 启动它并设置密码登录。</string>
+    <string name="connect_auth_off_detail">Hermes 只监听本机，所以其他设备无法对话。请先运行 hermes webapp password，再运行 hermes webapp --host 0.0.0.0。如果你使用 hermes dashboard，请用 --host 0.0.0.0 启动它并设置密码登录。</string>
     <string name="connect_guide_local">同一 Wi-Fi 或局域网</string>
-    <string name="connect_guide_local_detail">使用服务器的局域网地址和端口，例如 192.168.1.20:9119。用 --host 0.0.0.0 启动控制台，以便其他设备访问。</string>
-    <string name="connect_guide_tailscale_detail">在此手机上开启 Tailscale，并使用服务器的 Tailscale 地址，例如 100.64.0.1:9119 或它的 .ts.net 名称。出门在外也能用。</string>
-    <string name="connect_guide_tailscale_detail_desktop">在此电脑上开启 Tailscale，并使用服务器的 Tailscale 地址，例如 100.64.0.1:9119 或它的 .ts.net 名称。出门在外也能用。</string>
-    <string name="connect_guide_https_detail">当控制台位于带证书的代理之后时，使用你的 https:// 地址。代理还必须放行 /api/ws 上的 WebSocket 升级。</string>
+    <string name="connect_guide_local_detail">使用服务器的局域网地址和端口，例如 192.168.1.20:9120。用 --host 0.0.0.0 启动 hermes webapp（或 hermes dashboard，端口 9119），以便其他设备访问。</string>
+    <string name="connect_guide_tailscale_detail">在此手机上开启 Tailscale，并使用服务器的 Tailscale 地址，例如 100.64.0.1:9120 或它的 .ts.net 名称。出门在外也能用。</string>
+    <string name="connect_guide_tailscale_detail_desktop">在此电脑上开启 Tailscale，并使用服务器的 Tailscale 地址，例如 100.64.0.1:9120 或它的 .ts.net 名称。出门在外也能用。</string>
+    <string name="connect_guide_https_detail">当 Hermes 位于 Tailscale Serve 或带证书的代理之后时，使用你的 https:// 地址。如果使用 hermes webapp，请运行 hermes webapp password，将 webapp.public_url 设为该地址并重启网关。代理还必须放行 /api/ws 上的 WebSocket 升级。</string>
 
     <string name="signin_title">登录</string>
     <string name="signin_detail_browser">在浏览器中登录 %1$s，使用它的控制台所用的账号。</string>
@@ -383,14 +384,14 @@
     <string name="check_fix_allow_upgrades">如果在代理之后，请放行 /api/ws 上的 WebSocket 升级。</string>
     <string name="check_fix_allow_upgrades_or_retry">如果在代理之后，请放行 /api/ws 上的 WebSocket 升级；否则请重试。</string>
     <string name="check_fix_client_cert">为网关关联此服务器要求的客户端证书（它在系统存储中的别名），然后再次检查。</string>
-    <string name="check_fix_dashboard_port">请使用控制台本身的端口，默认为 9119。如果在代理之后，请检查它是否转发到控制台。</string>
+    <string name="check_fix_dashboard_port">请使用 Hermes 提供服务的端口：hermes webapp 默认为 9120，hermes dashboard 默认为 9119。如果在 Tailscale Serve 或代理之后，请检查它是否转发到该端口；使用 hermes webapp 时，还要检查 webapp.public_url 是否为你的 https:// 地址。</string>
     <string name="check_fix_check_access_token">请检查 Client ID 和 Client Secret，以及 Access 应用是否有包含此令牌的 Service Auth 策略。</string>
     <string name="check_fix_add_access_token">请为此网关添加 Cloudflare Access 服务令牌，并为 Access 应用设置包含它的 Service Auth 策略。</string>
     <string name="check_fix_check_pangolin_token">请检查 Pangolin 的 Token ID 和 Token Secret，以及此令牌是否允许访问该资源。</string>
     <string name="check_fix_loopback">此地址指向这台手机，而不是服务器。请使用服务器的局域网或 Tailscale 地址。</string>
     <string name="check_fix_tailscale">请在此手机上开启 Tailscale，并检查服务器是否在同一 tailnet 中在线。</string>
     <string name="check_fix_https">请检查域名是否指向服务器、证书是否有效，以及代理是否转发到控制台。</string>
-    <string name="check_fix_local_network">请连接到与服务器相同的 Wi-Fi 或网络，并用 --host 0.0.0.0 启动控制台，以便其他设备访问。</string>
+    <string name="check_fix_local_network">请连接到与服务器相同的 Wi-Fi 或网络，并用 --host 0.0.0.0 启动 hermes webapp（或 hermes dashboard），以便其他设备访问。</string>
     <string name="check_fix_reachable">请检查地址和端口，以及从这台手机能否访问服务器。</string>
 
     <!-- Imported desktop client certificates. -->
