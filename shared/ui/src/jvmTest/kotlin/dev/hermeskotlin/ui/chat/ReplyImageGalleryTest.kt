@@ -76,6 +76,34 @@ import kotlin.test.assertTrue
 @OptIn(ExperimentalTestApi::class)
 class ReplyImageGalleryTest {
     @Test
+    fun svgSketchOpensFromTheReply() = runDesktopComposeUiTest(width = 480, height = 360) {
+        val diagram = ReplyMedia("/diagram.svg", "diagram.svg", isImage = true)
+        val svg = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 120">
+            <rect width="240" height="120" fill="#eef2ff"/>
+            <path d="M50 60H190" stroke="#344567" stroke-width="4"/>
+            <circle cx="50" cy="60" r="18" fill="#139887"/>
+            <circle cx="120" cy="60" r="22" fill="#0044ff"/>
+            <circle cx="190" cy="60" r="18" fill="#139887"/>
+        </svg>""".encodeToByteArray()
+        setContent {
+            HermesTheme {
+                var request by remember { mutableStateOf<ViewerImage?>(null) }
+                CompositionLocalProvider(LocalMediaLoader provides { svg }, LocalOpenImage provides { request = it }) {
+                    ReplyMediaList(listOf(diagram))
+                    request?.let { ImageViewer(it) { request = null } }
+                }
+            }
+        }
+        val image = hasContentDescription(diagram.name) and !isSelectable()
+        waitUntil { onAllNodes(image and hasClickAction()).fetchSemanticsNodes().size == 1 }
+        val preview = onNode(image and hasClickAction())
+        val color = centerPixel(preview.captureToImage().toPixelMap())
+        assertTrue(color.blue > 0.9f && color.red < 0.1f)
+        preview.performClick()
+        waitUntil { onAllNodes(image and hasAnyAncestor(isDialog())).fetchSemanticsNodes().size == 1 }
+    }
+
+    @Test
     fun dockedThreadKeepsSamePathImagesSeparate() = threadImages(true)
 
     @Test

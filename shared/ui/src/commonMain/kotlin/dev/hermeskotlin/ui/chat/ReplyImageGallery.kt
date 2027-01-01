@@ -323,7 +323,7 @@ private fun GalleryThumbnail(item: ReplyMedia, gallery: ViewerGallery) {
                 if (loaded != null || value == null) value = loaded
             }
         }
-        bytes?.let { rememberDecodedImage(it, maxEdge = 240).bitmap }
+        bytes?.let { rememberChatImage(it, maxEdge = 240).bitmap }
     } else null
     val shape = RoundedCornerShape(Theme[radii][radiusMedium])
     Box(
