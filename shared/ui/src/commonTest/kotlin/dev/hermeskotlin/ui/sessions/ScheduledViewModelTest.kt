@@ -75,6 +75,8 @@ class ScheduledViewModelTest {
     private var updatedBody: String? = null
     private var updatedQuery: String? = null
     private var deletedQuery: String? = null
+    /** Holds the answer to a save until completed. */
+    private var updateGate: CompletableDeferred<Unit>? = null
 
     private var page: ScheduledViewModel? = null
 
@@ -139,6 +141,7 @@ class ScheduledViewModelTest {
                     respond("""{"runs":[{"id":"run2","source":"cron","started_at":1700000000}]}""", HttpStatusCode.OK, json)
                 request.method == HttpMethod.Put -> {
                     updatedQuery = request.url.encodedQuery
+                    updateGate?.await()
                     updatedBody = request.body.toByteArray().decodeToString()
                     respond("""{"id":"a1","name":"Briefing","prompt":"Brief me","schedule":{"kind":"cron","expr":"0 9 * * *"}}""", HttpStatusCode.OK, json)
                 }
@@ -503,6 +506,56 @@ class ScheduledViewModelTest {
         delay(1_000)
         assertNull(updatedBody)
         next.complete(Unit)
+    }
+
+    @Test
+    fun anAnswerToASaveDoesNotBringBackARoutineThatWentToAnotherBotMeanwhile() = runTest(dispatcher) {
+        jobsBody = "[$scribesBrief]"
+        val vm = viewModel(connected = true)
+        vm.bind(gateway)
+        vm.awaitLoaded()
+        vm.openJob("a1")
+        delay(1_000)
+        vm.editJob()
+        vm.prompt.setTextAndPlaceCursorAtEnd("Only for scribe")
+        val answer = CompletableDeferred<Unit>()
+        updateGate = answer
+        vm.saveJob()
+        delay(1_000)
+        assertEquals("profile=default", updatedQuery)
+
+        jobsBody = jobsBody.replace("[bot:scribe]", "[bot:reader]")
+        vm.refresh()
+        delay(1_000)
+        answer.complete(Unit)
+        delay(1_000)
+        assertEquals("[bot:reader] Brief", vm.state.value.jobs.single().name)
+        assertNull(vm.state.value.openJob)
+    }
+
+    @Test
+    fun aJobJustCreatedIsNotTakenForACopyInAnotherStore() = runTest(dispatcher) {
+        fun inStore(profile: String) = """[{"id":"n1","name":"New","profile":"$profile","prompt":"Do it","schedule":{"kind":"cron","expr":"0 9 * * *"}}]"""
+        jobsBody = "[]"
+        deleteGate.complete(Unit)
+        val vm = viewModel(connected = true)
+        vm.bind(gateway)
+        vm.awaitLoaded()
+        vm.fillNewJob()
+        vm.saveJob()
+        delay(1_000)
+        jobsBody = inStore("default")
+        vm.refresh()
+        delay(1_000)
+        assertEquals("default", vm.state.value.openJob?.profile)
+
+        jobsBody = inStore("archive")
+        vm.refresh()
+        delay(1_000)
+        assertNull(vm.state.value.openJob)
+        vm.deleteJob()
+        delay(1_000)
+        assertNull(deletedQuery)
     }
 
     /** Asks to delete the open job, which turns into [now] before that is confirmed. */

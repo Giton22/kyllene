@@ -202,7 +202,8 @@ class ScheduledViewModel(
                     }
                     state.copy(
                         jobs = jobs,
-                        openedAs = state.openedAs ?: jobs.firstOrNull { it.id == state.openJobId },
+                        openedAs = state.openedAs?.inStoreAsIn(jobs) ?: jobs.firstOrNull { it.id == state.openJobId },
+                        editor = state.editor?.let { it.copy(job = it.job?.inStoreAsIn(jobs)) },
                         loading = false,
                         error = null,
                     )
@@ -413,8 +414,12 @@ class ScheduledViewModel(
                     is ApiResult.Success -> {
                         changesHere++
                         val saved = result.value
-                        val known = state.jobs.any { it.id == saved.id }
-                        val jobs = if (known) state.jobs.map { if (it.id == saved.id) saved else it } else listOf(saved) + state.jobs
+                        val jobs = when {
+                            // One that went meanwhile, or whose id is another's by now, stays gone: a newer read said so.
+                            existing != null -> state.jobs.map { if (it.isSameAs(existing)) saved else it }
+                            state.jobs.any { it.id == saved.id } -> state.jobs
+                            else -> listOf(saved) + state.jobs
+                        }
                         val message = said(
                             when {
                                 owner != null && existing == null -> Res.string.sessions_routine_scheduled
@@ -428,7 +433,7 @@ class ScheduledViewModel(
                                 editor = null,
                                 jobs = jobs,
                                 openJobId = saved.id,
-                                openedAs = saved,
+                                openedAs = saved.inStoreAsIn(jobs),
                                 runs = if (state.openJobId == saved.id) state.runs else emptyList(),
                                 runsLoading = state.openJobId != saved.id || state.runsLoading,
                                 message = message,
@@ -590,6 +595,10 @@ class ScheduledViewModel(
         const val OPEN_JOB_EVERY_MS = 5_000L
     }
 }
+
+/** The job with its store, when only the list [jobs] says which: a job just created comes back without. */
+private fun CronJob.inStoreAsIn(jobs: List<CronJob>): CronJob =
+    if (profile != null) this else copy(profile = jobs.firstOrNull { it.isSameAs(this) }?.profile)
 
 /** The list with [job] in the place of what it had of it. */
 private fun List<CronJob>.replacing(job: CronJob): List<CronJob> = map { if (it.isSameAs(job)) job else it }
