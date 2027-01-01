@@ -16,6 +16,7 @@ import java.time.LocalTime
 import dev.hermeskotlin.android.push.PushStore
 import dev.hermeskotlin.core.inbox.InboxApi
 import dev.hermeskotlin.core.inbox.InboxNotices
+import dev.hermeskotlin.core.inbox.NativeInboxNotifier
 import dev.hermeskotlin.core.push.PushKeys
 import dev.hermeskotlin.core.push.PushSetup
 import dev.hermeskotlin.core.auth.SignInKeepAlive
@@ -57,6 +58,7 @@ val notifyModule = module {
     single { InboxApi(get(), get()) }
     single { PushListener(get(), get(), get(), get(), get(), get(), get(), get(), get(), get()) }
     single { PushSetup(get(), get(), get(), get(), get(), get(), deviceName = { Build.MODEL ?: "Android phone" }) }
+    single<NativeInboxNotifier> { get<ChatNotifications>() }
     single { PhoneConfirmations(androidContext(), get()) }
     single { Geofences(androidContext(), get(), get()) } bind WatchedPlaces::class
     single { ChatTargets(get(), get(), get(), get(), get()) }

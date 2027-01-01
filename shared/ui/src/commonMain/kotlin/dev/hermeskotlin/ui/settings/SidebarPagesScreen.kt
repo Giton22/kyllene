@@ -41,12 +41,14 @@ import dev.hermeskotlin.ui.sessions.shownNavPages
 import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
 import org.koin.compose.koinInject
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.runtime.getValue
 
 /** Settings › Sidebar pages, over the settings page: which page buttons the sidebar has above the chats. */
 @Composable
 fun SidebarPagesScreen(settings: AppSettings, onUpdate: ((AppSettings) -> AppSettings) -> Unit, onBack: () -> Unit) {
     PlatformBackHandler(enabled = true, onBack = onBack)
-    SidebarPagesView(settings, onUpdate, onBack, pushAvailable = koinInject<PushSetup>().available)
+    SidebarPagesView(settings, onUpdate, onBack, pushAvailable = koinInject<PushSetup>().available, gatewayInbox = koinInject<dev.hermeskotlin.core.inbox.NativeInboxProbe>().supported.collectAsStateWithLifecycle().value)
 }
 
 /** The page itself, stateless so previews can draw it. */
@@ -57,6 +59,7 @@ internal fun SidebarPagesView(
     onBack: () -> Unit,
     desktop: Boolean = isDesktop,
     pushAvailable: Boolean = false,
+    gatewayInbox: Boolean = false,
 ) {
     Box(
         Modifier
@@ -90,7 +93,7 @@ internal fun SidebarPagesView(
                 }
                 if (settings.sidebarNav) {
                     Section(stringResource(Res.string.settings_sidebar_pages_each)) {
-                        navPages(desktop, pushAvailable).forEachIndexed { i, page ->
+                        navPages(desktop, pushAvailable, gatewayInbox).forEachIndexed { i, page ->
                             if (i > 0) Divider()
                             SwitchRow(
                                 title = stringResource(navLabel(page)),
@@ -109,9 +112,9 @@ internal fun SidebarPagesView(
 
 /** The Sidebar pages row's line in Settings: all of them, none, or how many of them show. */
 @Composable
-internal fun sidebarPagesSummary(settings: AppSettings, pushAvailable: Boolean): String {
-    val all = navPages(isDesktop, pushAvailable).size
-    val shown = shownNavPages(settings, isDesktop, pushAvailable).size
+internal fun sidebarPagesSummary(settings: AppSettings, pushAvailable: Boolean, gatewayInbox: Boolean = false): String {
+    val all = navPages(isDesktop, pushAvailable, gatewayInbox).size
+    val shown = shownNavPages(settings, isDesktop, pushAvailable, gatewayInbox).size
     return when (shown) {
         0 -> stringResource(Res.string.settings_sidebar_pages_off)
         all -> stringResource(Res.string.settings_sidebar_pages_all)

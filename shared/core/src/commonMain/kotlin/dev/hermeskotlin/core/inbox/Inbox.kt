@@ -702,14 +702,26 @@ suspend fun InboxStore.markNoticeRead(gatewayUrl: String?, key: String?): Boolea
  * A tapped Inbox notification, waiting for the app to show it: the sidebar opens on the Inbox, at [key]'s run
  * when it is one ([InboxRun.key]), at the list when it is null.
  */
-data class InboxLink(val key: String?, val current: () -> Boolean = { true })
+sealed interface InboxTarget {
+    data class Herald(val key: String) : InboxTarget
+    data class Native(val sessionId: String) : InboxTarget
+}
+
+data class InboxLink(val target: InboxTarget?, val current: () -> Boolean = { true }) {
+    val key: String? get() = (target as? InboxTarget.Herald)?.key
+    val nativeSessionId: String? get() = (target as? InboxTarget.Native)?.sessionId
+}
 
 class InboxLinks {
     private val _pending = MutableStateFlow<InboxLink?>(null)
     val pending: StateFlow<InboxLink?> = _pending.asStateFlow()
 
+    fun openNative(sessionId: String, current: () -> Boolean = { true }) {
+        _pending.value = InboxLink(InboxTarget.Native(sessionId), current)
+    }
+
     fun open(key: String?, current: () -> Boolean = { true }) {
-        _pending.value = InboxLink(key, current)
+        _pending.value = InboxLink(key?.let { InboxTarget.Herald(it) }, current)
     }
 
     /** Takes [link] once it's shown, unless a newer one came meanwhile. */

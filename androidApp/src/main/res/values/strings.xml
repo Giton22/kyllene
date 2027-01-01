@@ -84,6 +84,11 @@
     <string name="notification_run_failed_text">The run failed.</string>
     <!-- %1$s: the scheduled job's name -->
     <string name="notification_job_failed">%1$s failed</string>
+    <plurals name="notification_gateway_inbox_more_title">
+        <item quantity="one">%1$d new Inbox report</item>
+        <item quantity="other">%1$d new Inbox reports</item>
+    </plurals>
+    <string name="notification_gateway_inbox_more_text">Open the Inbox to read them.</string>
     <string name="notification_mark_read">Mark read</string>
     <string name="notification_push_test_title">Notifications anywhere work</string>
     <string name="notification_push_test_text">This came end-to-end encrypted through ntfy, not over your gateway connection.</string>

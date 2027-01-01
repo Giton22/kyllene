@@ -1135,6 +1135,10 @@ class AppViewModelTest {
         assertEquals("work", opened(ReportChat(home.gatewayUrl.value, "work", "Sales", storedSessionId = "r2"), launch = "default").profile)
         // The launch profile unknown: the owner is named rather than guessed.
         assertEquals("default", opened(ReportChat(home.gatewayUrl.value, "default", "Briefing", storedSessionId = "r3"), launch = null).profile)
+        // The gateway's own Inbox names no profile: its run opens as one of the gateway's own chats.
+        val native = opened(ReportChat(home.gatewayUrl.value, null, "Briefing", storedSessionId = "s1"), launch = "default")
+        assertEquals("s1", native.storedSessionId)
+        assertNull(native.profile)
 
         // No stored chat: a new one in that profile, starting with the report.
         val draft = ComposeDraft(text = "About this report", start = DraftStart.Typing)

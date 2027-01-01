@@ -52,6 +52,16 @@
     <string name="inbox_ask_about_this">Ask about this</string>
     <string name="inbox_continue_its_chat">Continue its chat</string>
     <string name="inbox_open_its_chat">Open its chat</string>
+    <string name="inbox_gateway_title">On the gateway</string>
+    <plurals name="inbox_gateway_title_unread">
+        <item quantity="one">On the gateway · %1$d unread</item>
+        <item quantity="other">On the gateway · %1$d unread</item>
+    </plurals>
+    <string name="inbox_gateway_hint">What your jobs delivered to the gateway’s Inbox, read or unread alike on every device. Open one to reply to it.</string>
+    <string name="inbox_gateway_running">Still running</string>
+    <string name="inbox_gateway_read_failed">Couldn’t change whether that report is read.</string>
+    <string name="inbox_gateway_load_failed">Couldn’t refresh the gateway’s Inbox.</string>
+    <string name="inbox_gateway_follow_note">Reports a job delivers to the gateway’s Inbox show on the Inbox page whatever you pick here. This only sets what reaches this device’s feed, and what notifies.</string>
     <string name="inbox_copy">Copy</string>
     <string name="inbox_copy_report">Copy report</string>
     <string name="inbox_open_named">Open %1$s</string>
@@ -72,7 +82,7 @@
     </plurals>
     <string name="inbox_failed_runs">Failed runs</string>
     <string name="inbox_open_failed_runs">Open failed runs</string>
-    <string name="inbox_needs_push">The Inbox needs Notifications anywhere, which tells the gateway which device this is.</string>
+    <string name="inbox_needs_push">Jobs you follow need Notifications anywhere, which tells the gateway which device this is.</string>
     <string name="inbox_needs_plugin">The gateway’s herald-push plugin needs %1$s for the Inbox. Update it in Settings.</string>
     <string name="inbox_open_settings">Open Settings</string>
     <string name="inbox_loading">Loading…</string>

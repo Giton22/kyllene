@@ -170,12 +170,13 @@ fun List<InboxRun>.filtered(filter: InboxFilter, groups: InboxGroups = InboxGrou
 }
 
 /**
- * A chat to open about an Inbox report of [gatewayUrl], in the report's [profile]: [storedSessionId], the run's own
- * chat, to continue it; or, when null, a new chat that starts with [draft] (the report attached).
+ * A chat to open about an Inbox report of [gatewayUrl], in the report's [profile] (null: the one the gateway's own
+ * Inbox lists, which no call names): [storedSessionId], the run's own chat, to continue it; or, when null, a new
+ * chat that starts with [draft] (the report attached).
  */
 data class ReportChat(
     val gatewayUrl: String,
-    val profile: String,
+    val profile: String?,
     val title: String,
     val storedSessionId: String? = null,
     val draft: ComposeDraft? = null,

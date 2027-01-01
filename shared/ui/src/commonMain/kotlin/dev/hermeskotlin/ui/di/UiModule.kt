@@ -16,6 +16,7 @@ import dev.hermeskotlin.ui.sessions.ConfigViewModel
 import dev.hermeskotlin.ui.plugins.PluginsViewModel
 import dev.hermeskotlin.ui.sessions.InsightsViewModel
 import dev.hermeskotlin.ui.inbox.InboxViewModel
+import dev.hermeskotlin.ui.inbox.NativeInboxViewModel
 import dev.hermeskotlin.core.inbox.InboxNotices
 import dev.hermeskotlin.core.inbox.NoInboxNotices
 import dev.hermeskotlin.ui.sessions.ScheduledViewModel
@@ -44,6 +45,7 @@ val uiModule = module {
     viewModelOf(::RoomsViewModel)
     viewModelOf(::ScheduledViewModel)
     viewModel { InboxViewModel(get(), get(), get(), get(), get(), get(), getOrNull<InboxNotices>() ?: NoInboxNotices) }
+    viewModelOf(::NativeInboxViewModel)
     viewModelOf(::CapabilitiesViewModel)
     viewModelOf(::SkillsHubViewModel)
     viewModelOf(::ConfigViewModel)
@@ -79,7 +81,7 @@ val uiModule = module {
             readAloudKeepAlive = getOrNull(),
         )
     }
-    viewModelOf(::SettingsViewModel)
+    viewModel { SettingsViewModel(get(), get(), get(), get(), get(), get(), get(), get(), get(), getOrNull()) }
     viewModelOf(::VaultViewModel)
     viewModel { BackupViewModel(EngineBackupOps(get(), get(), get())) }
     single { ReplySpeakerSource() }

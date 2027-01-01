@@ -48,6 +48,16 @@
     <string name="inbox_ask_about_this">Kérdezz erről</string>
     <string name="inbox_continue_its_chat">Csevegés folytatása</string>
     <string name="inbox_open_its_chat">Csevegés megnyitása</string>
+    <string name="inbox_gateway_title">A Gateway-en</string>
+    <plurals name="inbox_gateway_title_unread">
+        <item quantity="one">A Gateway-en · %1$d olvasatlan</item>
+        <item quantity="other">A Gateway-en · %1$d olvasatlan</item>
+    </plurals>
+    <string name="inbox_gateway_hint">Amit a feladataid a Gateway beérkezett üzenetei közé kézbesítettek, minden eszközön ugyanúgy olvasott vagy olvasatlan. Nyiss meg egyet a válaszadáshoz.</string>
+    <string name="inbox_gateway_running">Még fut</string>
+    <string name="inbox_gateway_read_failed">Nem sikerült megváltoztatni, hogy olvasott-e a jelentés.</string>
+    <string name="inbox_gateway_load_failed">Nem sikerült frissíteni a Gateway beérkezett üzeneteit.</string>
+    <string name="inbox_gateway_follow_note">A Gateway beérkezett üzenetei közé kézbesített jelentések itt is megjelennek, bármit választasz alább. Ez csak azt állítja be, mi érkezik erre az eszközre, és mi értesít.</string>
     <string name="inbox_copy">Másolás</string>
     <string name="inbox_copy_report">Jelentés másolása</string>
     <string name="inbox_open_named">%1$s megnyitása</string>
@@ -68,7 +78,7 @@
     </plurals>
     <string name="inbox_failed_runs">Sikertelen futások</string>
     <string name="inbox_open_failed_runs">Sikertelen futások megnyitása</string>
-    <string name="inbox_needs_push">A beérkezett üzenetekhez kell az „Értesítések bárhol”, ez mondja meg a Gateway-nek, melyik eszköz ez.</string>
+    <string name="inbox_needs_push">A követett feladatokhoz kell az „Értesítések bárhol”, ez mondja meg a Gateway-nek, melyik eszköz ez.</string>
     <string name="inbox_needs_plugin">A beérkezett üzenetekhez a Gateway herald-push bővítményéből %1$s kell. Frissítsd a Beállításokban.</string>
     <string name="inbox_open_settings">Beállítások megnyitása</string>
     <string name="inbox_loading">Betöltés…</string>

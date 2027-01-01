@@ -43,6 +43,15 @@
     <string name="inbox_ask_about_this">问问这个</string>
     <string name="inbox_continue_its_chat">继续它的对话</string>
     <string name="inbox_open_its_chat">打开它的对话</string>
+    <string name="inbox_gateway_title">在网关上</string>
+    <plurals name="inbox_gateway_title_unread">
+        <item quantity="other">在网关上 · %1$d 条未读</item>
+    </plurals>
+    <string name="inbox_gateway_hint">你的任务投递到网关收件箱的内容，已读状态在每台设备上都一致。打开一条即可回复。</string>
+    <string name="inbox_gateway_running">仍在运行</string>
+    <string name="inbox_gateway_read_failed">无法更改该报告的已读状态。</string>
+    <string name="inbox_gateway_load_failed">无法刷新网关收件箱。</string>
+    <string name="inbox_gateway_follow_note">任务投递到网关收件箱的报告，无论你在这里怎么选，都会显示在收件箱页面。这里只决定哪些内容会到达此设备，以及哪些会通知。</string>
     <string name="inbox_copy">复制</string>
     <string name="inbox_copy_report">复制报告</string>
     <string name="inbox_open_named">打开 %1$s</string>
@@ -60,7 +69,7 @@
     </plurals>
     <string name="inbox_failed_runs">失败的运行</string>
     <string name="inbox_open_failed_runs">打开失败的运行</string>
-    <string name="inbox_needs_push">收件箱需要开启“随处通知”，它会告诉网关这是哪台设备。</string>
+    <string name="inbox_needs_push">你关注的任务需要开启“随处通知”，它会告诉网关这是哪台设备。</string>
     <string name="inbox_needs_plugin">收件箱需要网关的 herald-push 插件 %1$s。请在设置中更新。</string>
     <string name="inbox_open_settings">打开设置</string>
     <string name="inbox_loading">正在加载…</string>

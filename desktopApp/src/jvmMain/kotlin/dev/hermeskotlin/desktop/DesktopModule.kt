@@ -7,6 +7,8 @@ import dev.hermeskotlin.core.push.PushGateway
 import dev.hermeskotlin.core.push.PushKeys
 import dev.hermeskotlin.core.push.PushRegistration
 import dev.hermeskotlin.core.push.PushSetup
+import dev.hermeskotlin.core.inbox.NativeInboxNotifier
+import dev.hermeskotlin.core.inbox.NoNativeInboxNotifier
 import dev.hermeskotlin.core.push.linuxPushInbox
 import dev.hermeskotlin.core.push.linuxPushKeys
 import dev.hermeskotlin.core.voice.VoiceKeepAlive
@@ -31,6 +33,7 @@ val desktopModule = module {
     single<PushKeys> { linuxPushKeys(get()) ?: NoPushKeys }
     single { PushSetup(get(), get(), get(), get(), get(), get(), available = linuxPushInbox(get()) != null, deviceName = ::computerName) }
     single { InboxApi(get(), get()) }
+    single<NativeInboxNotifier> { NoNativeInboxNotifier }
     single { DesktopScreenTool(get(), get(), get()) }
     single<PhoneToolRunner> { get<DesktopScreenTool>() }
     single { PhoneToolsBridge(get(), get(), get(), get(), get(), get(), get(), get(), deviceName = ::computerName, desktopScreensOnly = true) }
