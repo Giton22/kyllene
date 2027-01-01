@@ -2,11 +2,39 @@
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
   <url>
     <loc>https://kyllene.app/</loc>
-    <lastmod>2026-11-29</lastmod>
+    <lastmod>2026-12-22</lastmod>
+  </url>
+  <url>
+    <loc>https://kyllene.app/de/</loc>
+    <lastmod>2026-12-22</lastmod>
+  </url>
+  <url>
+    <loc>https://kyllene.app/es/</loc>
+    <lastmod>2026-12-22</lastmod>
+  </url>
+  <url>
+    <loc>https://kyllene.app/fr/</loc>
+    <lastmod>2026-12-22</lastmod>
+  </url>
+  <url>
+    <loc>https://kyllene.app/hu/</loc>
+    <lastmod>2026-12-22</lastmod>
+  </url>
+  <url>
+    <loc>https://kyllene.app/pt-br/</loc>
+    <lastmod>2026-12-22</lastmod>
+  </url>
+  <url>
+    <loc>https://kyllene.app/zh-cn/</loc>
+    <lastmod>2026-12-22</lastmod>
+  </url>
+  <url>
+    <loc>https://kyllene.app/hermes-agent-on-phone/</loc>
+    <lastmod>2026-12-22</lastmod>
   </url>
   <url>
     <loc>https://kyllene.app/connect/</loc>
-    <lastmod>2026-11-29</lastmod>
+    <lastmod>2026-12-22</lastmod>
   </url>
   <url>
     <loc>https://kyllene.app/push/</loc>
@@ -14,6 +42,10 @@
   </url>
   <url>
     <loc>https://kyllene.app/watches/</loc>
-    <lastmod>2026-11-29</lastmod>
+    <lastmod>2026-12-22</lastmod>
+  </url>
+  <url>
+    <loc>https://kyllene.app/desktop/</loc>
+    <lastmod>2026-12-22</lastmod>
   </url>
 </urlset>

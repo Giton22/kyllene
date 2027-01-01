@@ -1,5 +1,25 @@
+/* Served from here, so a visit tells no font service. The -ext files hold the letters Hungarian adds, and load only
+   on a page that has them; Chinese uses the system's font. */
+@font-face {
+  font-family: Geist; font-weight: 400 600; font-display: swap;
+  src: url("/fonts/geist.woff2") format("woff2");
+}
+@font-face {
+  font-family: Geist; font-weight: 400 600; font-display: swap;
+  src: url("/fonts/geist-ext.woff2") format("woff2"); unicode-range: U+0100-0130, U+0132-0151, U+0154-02BA;
+}
+@font-face {
+  font-family: "Geist Mono"; font-weight: 400 500; font-display: swap;
+  src: url("/fonts/geist-mono.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Geist Mono"; font-weight: 400 500; font-display: swap;
+  src: url("/fonts/geist-mono-ext.woff2") format("woff2"); unicode-range: U+0100-0130, U+0132-0151, U+0154-02BA;
+}
+
 /* Ink ramp, from the logo's night sky. The orange signal means only "the agent needs you". */
 :root {
+  color-scheme: dark;
   --deep: #07080d;
   --page: #0b0d14;
   --card: #11141c;
@@ -17,7 +37,8 @@
 
 * { box-sizing: border-box; }
 
-html { scroll-behavior: smooth; }
+/* Room for the sticky header above whatever a link jumps to */
+html { scroll-behavior: smooth; scroll-padding-top: 64px; }
 @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
 
 body {
@@ -33,7 +54,7 @@ body {
 
 a { color: var(--link); transition: color 150ms var(--ease); }
 a:hover { color: #c3d5ff; }
-a:focus-visible, button:focus-visible, summary:focus-visible {
+a:focus-visible, button:focus-visible, summary:focus-visible, .shots:focus-visible {
   outline: 2px solid var(--link);
   outline-offset: 2px;
 }
@@ -65,15 +86,18 @@ code, .mono { font-family: "Geist Mono", ui-monospace, monospace; }
 
 .icon { width: 18px; height: 18px; flex: none; fill: none; stroke: var(--text-2); stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 
+.skip { position: absolute; left: 16px; top: -64px; z-index: 4; padding: 12px 16px; border-radius: 8px; background: var(--text); color: var(--page); }
+.skip:focus { top: 8px; color: var(--page); }
+
 /* Header */
-.site-header { position: relative; z-index: 2; background: var(--deep); border-bottom: 1px solid var(--line); }
+.site-header { position: sticky; top: 0; z-index: 3; background: var(--deep); border-bottom: 1px solid var(--line); }
 .site-header .wrap { display: flex; align-items: center; gap: 32px; height: 64px; }
 .brand { display: flex; align-items: center; gap: 12px; color: var(--text); text-decoration: none; font-weight: 600; font-size: 18px; }
 .brand:hover { color: var(--text); }
 .brand::before { content: ""; flex: none; width: 28px; height: 28px; background: url("favicon.svg") no-repeat center / contain; }
 .nav { display: flex; gap: 32px; margin-left: auto; }
 .nav a { color: var(--text-2); text-decoration: none; font-size: 15px; }
-.nav a:hover { color: var(--text); }
+.nav a:hover, .nav a[aria-current] { color: var(--text); }
 .menu { display: none; position: relative; }
 .menu summary {
   display: flex; align-items: center; justify-content: center;
@@ -84,6 +108,8 @@ code, .mono { font-family: "Geist Mono", ui-monospace, monospace; }
 .menu nav {
   position: absolute; right: 0; top: 44px; z-index: 3;
   display: flex; flex-direction: column; min-width: 200px; padding: 8px;
+  /* The header stays put, so a menu taller than a phone on its side scrolls by itself */
+  max-height: calc(100vh - 72px); max-height: calc(100dvh - 72px); overflow-y: auto;
   border-radius: 12px; background: var(--raised); box-shadow: inset 0 0 0 1px var(--line), 0 16px 40px rgba(0, 0, 0, 0.4);
 }
 .menu nav a { padding: 8px 12px; border-radius: 4px; color: var(--text); text-decoration: none; font-size: 15px; }
@@ -116,25 +142,38 @@ code, .mono { font-family: "Geist Mono", ui-monospace, monospace; }
   border-radius: 20px; background: var(--raised);
   box-shadow: inset 0 0 0 1px var(--line), 0 16px 40px rgba(0, 0, 0, 0.4);
 }
-.notif-meta { display: flex; align-items: center; gap: 8px; padding: 4px 4px 0; font-size: 13px; line-height: 16px; color: var(--text-3); }
+.notif-meta { display: flex; align-items: center; gap: 8px; padding: 4px 4px 0; font-size: 13px; line-height: 16px; color: var(--text-2); }
 .notif-meta::before { content: ""; flex: none; width: 16px; height: 16px; background: url("favicon.svg") no-repeat center / contain; }
-.notif-meta time { margin-left: auto; display: flex; align-items: center; gap: 8px; }
+.notif-meta .when { margin-left: auto; display: flex; align-items: center; gap: 8px; }
 .notif-body { display: flex; flex-direction: column; gap: 8px; padding: 0 4px; }
 .notif-title { font-size: 15px; font-weight: 500; }
 .notif code {
   padding: 8px 12px; border-radius: 8px; background: var(--page);
   font-size: 13px; line-height: 20px; color: var(--text-2); overflow-wrap: anywhere;
 }
-.notif-actions { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
-.notif-actions span {
-  display: flex; align-items: center; justify-content: center; height: 36px; border-radius: 8px;
-  background: var(--card); box-shadow: inset 0 0 0 1px var(--line); font-size: 14px; font-weight: 500;
+.notif-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.notif-actions[hidden] { display: none; }
+.notif-actions button {
+  height: 40px; border: 0; border-radius: 8px; cursor: pointer;
+  background: var(--card); color: var(--text); box-shadow: inset 0 0 0 1px var(--line);
+  font: 500 14px/1 Geist, Inter, system-ui, sans-serif;
+  transition: background-color 150ms var(--ease), transform 120ms var(--ease);
 }
-.notif-actions span:first-child { background: var(--text); color: var(--page); box-shadow: none; }
+.notif-actions button:hover { background: var(--raised-hover); }
+.notif-actions button:active { transform: scale(0.98); }
+.notif-actions button:first-child { background: var(--text); color: var(--page); box-shadow: none; }
+.notif-actions button:first-child:hover { background: #fff; }
+/* As tall as the buttons it replaces, so the notification keeps its size */
+.notif-status { display: none; margin: 0; padding: 8px 4px; font-size: 14px; line-height: 24px; color: var(--text-2); outline: none; }
+.answered .notif-status { display: block; }
+.answered .dot { background: var(--text-3); }
+@media (prefers-reduced-motion: no-preference) {
+  .notif { animation: arrive 500ms 500ms var(--ease) backwards; }
+}
+@keyframes arrive { from { opacity: 0; transform: translateY(12px); } }
 .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--signal); flex: none; }
 
 /* Sections */
-section { scroll-margin-top: 16px; }
 .band { background: var(--deep); }
 .section { padding: 112px 0; }
 .section-head { display: flex; flex-direction: column; gap: 16px; max-width: 720px; }
@@ -144,6 +183,7 @@ h3 { margin: 0; font-weight: 500; font-size: 16px; line-height: 24px; }
 h1, h2 { text-wrap: balance; }
 .section-head p { margin: 0; font-size: 18px; line-height: 28px; color: var(--text-2); }
 .muted { color: var(--text-2); }
+.quiet { color: var(--text-3); }
 
 /* How it connects */
 .route { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) minmax(0, 1fr); align-items: center; margin-top: 64px; }
@@ -183,18 +223,26 @@ h1, h2 { text-wrap: balance; }
 .checks .icon { margin-top: 3px; }
 
 /* Questions */
-.faq { margin: 0; }
-.faq div { padding: 24px 0; border-bottom: 1px solid var(--line); }
-.faq div:first-child { padding-top: 0; }
-.faq div:last-child { border-bottom: 0; }
-.faq dt { font-weight: 500; }
-.faq dd { margin: 8px 0 0; font-size: 15px; line-height: 22px; color: var(--text-2); }
+.faq details { border-bottom: 1px solid var(--line); }
+.faq details:last-child { border-bottom: 0; }
+.faq summary {
+  display: flex; align-items: center; justify-content: space-between; gap: 16px;
+  padding: 16px 0; font-weight: 500; cursor: pointer; list-style: none;
+}
+.faq summary::-webkit-details-marker { display: none; }
+.faq summary::after {
+  content: ""; flex: none; width: 8px; height: 8px; margin: 0 4px 4px;
+  border: solid var(--text-3); border-width: 0 1.5px 1.5px 0; transform: rotate(45deg);
+}
+.faq [open] summary::after { margin: 4px 4px 0; transform: rotate(225deg); }
+.faq summary:hover::after { border-color: var(--text); }
+.faq p { margin: 0 0 20px; font-size: 15px; line-height: 22px; color: var(--text-2); }
 .faq code { font-size: 14px; color: var(--text); }
 
 /* Install */
 .install { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); gap: 64px; align-items: start; }
 .install-head { display: flex; flex-direction: column; gap: 24px; }
-.release { margin: 0; font-size: 14px; line-height: 20px; color: var(--text-3); }
+.release { display: flex; flex-wrap: wrap; gap: 4px 24px; margin: 0; font-size: 14px; line-height: 20px; color: var(--text-3); }
 .release a { color: var(--text-2); white-space: nowrap; }
 .steps { margin: 0; padding: 0; list-style: none; counter-reset: step; }
 .steps li { counter-increment: step; display: grid; grid-template-columns: 32px minmax(0, 1fr); gap: 16px; padding: 24px 0; border-bottom: 1px solid var(--line); }
@@ -208,6 +256,25 @@ h1, h2 { text-wrap: balance; }
 }
 .steps p { margin: 4px 0 0; font-size: 15px; line-height: 22px; color: var(--text-2); }
 
+.scan { display: flex; align-items: center; gap: 16px; max-width: 400px; padding: 16px; border-radius: 16px; background: var(--card); box-shadow: inset 0 0 0 1px var(--line); }
+.scan img { flex: none; border-radius: 8px; }
+.scan p { margin: 0; font-size: 15px; line-height: 22px; color: var(--text-2); }
+.scan strong { display: block; font-weight: 500; color: var(--text); }
+
+/* Downloads for other devices, here and on /desktop/ */
+.platforms-title { margin-top: 64px; font-size: 20px; line-height: 28px; }
+.platforms, .prose .platforms { margin: 16px 0 24px; padding: 0; list-style: none; }
+.platforms li, .prose .platforms li {
+  display: flex; align-items: center; justify-content: space-between; gap: 16px 24px;
+  margin: 0; padding: 16px 0; border-top: 1px solid var(--line);
+}
+.platforms h4, .prose .platforms h3 { margin: 0; font-weight: 500; font-size: 16px; line-height: 24px; color: var(--text); }
+.platforms p, .prose .platforms p { margin: 0; font-size: 15px; line-height: 22px; color: var(--text-2); }
+
+/* Community */
+.community { display: flex; align-items: end; justify-content: space-between; gap: 32px 64px; }
+.community .actions { flex: none; }
+
 /* Footer */
 .site-footer { border-top: 1px solid var(--line); padding: 40px 0 48px; font-size: 14px; line-height: 20px; color: var(--text-3); }
 .site-footer .wrap { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 24px; }
@@ -217,14 +284,21 @@ h1, h2 { text-wrap: balance; }
 .site-footer nav { display: flex; flex-wrap: wrap; gap: 24px; align-items: center; }
 .site-footer nav a { color: var(--text-2); }
 
+.site-footer .langs { flex-basis: 100%; gap: 8px 24px; padding-top: 24px; border-top: 1px solid var(--line); }
+.site-footer .langs [aria-current] { color: var(--text); text-decoration: none; }
+
+/* Shown by site.js to a visitor whose browser asks for a language the page also comes in */
+.lang-hint { margin: 0; font-size: 15px; line-height: 22px; }
+
 /* Guide cards & subpages */
-.guides-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 24px; margin-top: 48px; }
+.guides-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; margin-top: 48px; }
 .guide-card {
   display: flex; flex-direction: column; gap: 10px; padding: 24px;
   border-radius: 16px; background: var(--card); box-shadow: inset 0 0 0 1px var(--line);
   color: var(--text); text-decoration: none;
   transition: background-color 150ms var(--ease), transform 150ms var(--ease);
 }
+.guide-card.wide { grid-column: 1 / -1; }
 .guide-card:hover { background: var(--raised); color: var(--text); transform: translateY(-2px); }
 .guide-card h3 { font-size: 18px; line-height: 26px; }
 .guide-card p { margin: 0; font-size: 15px; line-height: 22px; color: var(--text-2); }
@@ -248,7 +322,7 @@ h1, h2 { text-wrap: balance; }
 .prose strong { color: var(--text); font-weight: 500; }
 .prose code {
   padding: 2px 6px; border-radius: 6px; background: var(--raised);
-  font-size: 14px; color: var(--text);
+  font-size: 14px; color: var(--text); overflow-wrap: anywhere;
 }
 .prose pre {
   margin: 16px 0 24px; padding: 16px 20px; border-radius: 12px;
@@ -274,12 +348,21 @@ h1, h2 { text-wrap: balance; }
   .hero-copy { padding-bottom: 24px; }
   .stage { height: 520px; }
   .notif { left: -120px; }
-  .shots { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .community { flex-direction: column; align-items: stretch; }
+  /* A row to swipe, with the next screen peeking in, instead of a tall stack */
+  .shots {
+    grid-template-columns: repeat(4, 240px); gap: 16px;
+    margin-inline: -32px; padding: 0 32px 16px; overflow-x: auto;
+    scroll-snap-type: x mandatory; scroll-padding-inline: 32px;
+  }
+  .shots figure { scroll-snap-align: start; }
 }
 
 @media (max-width: 640px) {
   .wrap { padding: 0 16px; }
-  .site-header .btn-small { display: none; }
+  .site-header .wrap { gap: 12px; }
+  .scan { display: none; }
+  .platforms li, .prose .platforms li { flex-direction: column; align-items: start; }
   .hero .wrap { padding-top: 56px; gap: 32px; }
   .hero h1 { font-size: 40px; }
   .article-hero { padding: 48px 0 40px; }
@@ -295,5 +378,11 @@ h1, h2 { text-wrap: balance; }
   .link .line { height: 40px; width: 0; margin: 4px auto; border-top: 0; border-left: 2px dashed var(--route); align-self: center; }
   .facts, .chat-grid { grid-template-columns: minmax(0, 1fr); }
   .chat { padding: 24px; }
-  .shots { gap: 16px; }
+  .shots { margin-inline: -16px; padding-inline: 16px; scroll-padding-inline: 16px; }
 }
+
+/* Chinese: the small mono lines take the page's font where Geist Mono has no letters, and headings aren't tightened */
+:lang(zh) :is(code, .mono, .eyebrow) { font-family: "Geist Mono", system-ui, "PingFang SC", "Microsoft YaHei", "Noto Sans SC", sans-serif; }
+:lang(zh) :is(h1, h2) { letter-spacing: 0; }
+:lang(zh) .hero h1 { letter-spacing: 0; line-height: 1.15; }
+.keep { white-space: nowrap; }

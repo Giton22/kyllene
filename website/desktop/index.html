@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hermes Agent app for Windows, Mac and Linux · Kyllene</title>
+<meta name="description" content="Download Kyllene for Windows, macOS or Linux: a free, open-source desktop app for the Hermes Agent gateway you run yourself.">
+<meta name="theme-color" content="#0b0d14">
+<link rel="canonical" href="https://kyllene.app/desktop/">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/icon-180.png">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="Kyllene">
+<meta property="og:url" content="https://kyllene.app/desktop/">
+<meta property="og:title" content="Hermes Agent app for Windows, Mac and Linux · Kyllene">
+<meta property="og:description" content="Kyllene in a desktop window, connected to your own Hermes gateway. Free, open source, no account.">
+<meta property="og:image" content="https://kyllene.app/og.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="preload" href="/fonts/geist.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/styles.css">
+<script src="/site.js" defer></script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "BreadcrumbList",
+  "itemListElement": [
+    { "@type": "ListItem", "position": 1, "name": "Kyllene", "item": "https://kyllene.app/" },
+    { "@type": "ListItem", "position": 2, "name": "Kyllene for desktop", "item": "https://kyllene.app/desktop/" }
+  ]
+}
+</script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="site-header">
+  <div class="wrap">
+    <a class="brand" href="/">Kyllene</a>
+    <nav class="nav" aria-label="Main">
+      <a href="/#features">Features</a>
+      <a href="/connect/">Connect</a>
+      <a href="/push/">Encrypted push</a>
+      <a href="/watches/">Watches</a>
+      <a href="/desktop/" aria-current="page">Desktop</a>
+      <a href="https://github.com/Giton22/kyllene">GitHub</a>
+    </nav>
+    <details class="menu">
+      <summary aria-label="Menu">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+      </summary>
+      <nav aria-label="Main">
+        <a href="/">Home</a>
+        <a href="/hermes-agent-on-phone/">Start from zero</a>
+        <a href="/connect/">Connect guide</a>
+        <a href="/push/">Encrypted push</a>
+        <a href="/watches/">Wear OS &amp; Pebble</a>
+        <a href="/desktop/" aria-current="page">Windows, Mac &amp; Linux</a>
+        <a href="/#install">Install</a>
+        <a href="https://github.com/Giton22/kyllene">GitHub</a>
+      </nav>
+    </details>
+    <a class="btn btn-primary btn-small" href="/#install">Download</a>
+  </div>
+</header>
+
+<main id="main">
+<section class="article-hero band">
+  <div class="wrap">
+    <nav class="breadcrumb" aria-label="Breadcrumb">
+      <a href="/">Kyllene</a>
+      <span aria-hidden="true">/</span>
+      <span>Desktop</span>
+    </nav>
+    <span class="eyebrow">Experimental</span>
+    <h1>Kyllene for Windows, Mac and Linux</h1>
+    <p class="lede">The same chats, bots and approvals as on your phone, in a desktop window with keyboard shortcuts. It connects to the Hermes gateway you already run. It is newer than the Android app, so expect a few rough edges.</p>
+  </div>
+</section>
+
+<section class="section">
+  <div class="wrap prose">
+    <h2>Download</h2>
+    <ul class="platforms">
+      <li>
+        <div><h3>Windows</h3><p>Windows 10 or 11, installs for you alone without an administrator</p></div>
+        <a class="btn btn-ghost btn-small" href="/download/windows" aria-label="Download .msi for Windows">Download .msi</a>
+      </li>
+      <li>
+        <div><h3>Mac</h3><p>Apple silicon only, drag Kyllene into Applications</p></div>
+        <a class="btn btn-ghost btn-small" href="/download/macos" aria-label="Download .dmg for Mac">Download .dmg</a>
+      </li>
+      <li>
+        <div><h3>Debian and Ubuntu</h3><p>64-bit Intel or AMD</p></div>
+        <a class="btn btn-ghost btn-small" href="/download/debian" aria-label="Download .deb for Debian and Ubuntu">Download .deb</a>
+      </li>
+      <li>
+        <div><h3>Any Linux with Flatpak</h3><p>64-bit Intel or AMD, updates with your other Flatpak apps</p></div>
+        <a class="btn btn-ghost btn-small" href="/kyllene.flatpakref">Install Flatpak</a>
+      </li>
+    </ul>
+    <p class="release mono"><a href="https://github.com/Giton22/kyllene/releases/latest" data-release>Latest release</a></p>
+
+    <p>To install the Flatpak from a terminal instead:</p>
+    <pre><code>flatpak install --user https://kyllene.app/kyllene.flatpakref</code></pre>
+
+    <div class="callout">
+      <p><strong>Windows and macOS will stop you at first.</strong> The Windows and Mac installers aren't signed with a paid developer certificate yet. On Windows, choose <strong>More info</strong>, then <strong>Run anyway</strong>. On a Mac, try to open Kyllene once, then choose <strong>Open Anyway</strong> in System Settings → Privacy &amp; Security.</p>
+      <p>Every release file has a <code>.sha256</code> checksum beside it on the <a href="https://github.com/Giton22/kyllene/releases/latest">release page</a>, so you can check your download.</p>
+    </div>
+
+    <h2>What the desktop app adds</h2>
+    <ul>
+      <li><strong>Keyboard shortcuts:</strong> <code>Ctrl+K</code> opens the command palette, <code>Ctrl+N</code> starts a chat and <code>Ctrl+Tab</code> moves between them. On a Mac, use <code>Cmd</code> for the first two.</li>
+      <li><strong>Desktop notifications</strong> for approvals, questions and finished replies.</li>
+      <li><strong>A tray icon</strong>, so Kyllene can keep running with its window closed.</li>
+      <li><strong>Right-click menus</strong> on chats, messages, bots and rooms.</li>
+    </ul>
+
+    <h2>Connect it</h2>
+    <p>Kyllene needs a running Hermes gateway it can reach, served with <code>hermes webapp</code> or the older <code>hermes dashboard</code>, on your network, a Tailnet or an <code>https://</code> address. If Hermes runs on the same computer, it still needs a sign-in turned on. On Hermes 1.0 or newer, set one with <code>hermes webapp password</code>, then run <code>hermes webapp --host 0.0.0.0</code>, which also opens it to your local network. The <a href="/connect/">connection guide</a> covers each one, and the steps are the same as on a phone.</p>
+
+    <h2>Updates</h2>
+    <p>Settings → About offers each new version. On Windows it installs in place, and the Flatpak updates with <code>flatpak update</code> or your software centre.</p>
+
+    <div class="actions">
+      <a class="btn btn-primary" href="/connect/">Read the connection guide</a>
+      <a class="btn btn-ghost" href="/#install">Get the Android app</a>
+    </div>
+  </div>
+</section>
+</main>
+
+<footer class="site-footer">
+  <div class="wrap">
+    <div>
+      <a class="brand" href="/">Kyllene</a>
+      <p>An independent, MIT-licensed Hermes Agent app, not made or endorsed by Nous Research</p>
+    </div>
+    <nav aria-label="Footer">
+      <a href="/hermes-agent-on-phone/">Start from zero</a>
+      <a href="/connect/">Connect guide</a>
+      <a href="/push/">Encrypted push</a>
+      <a href="/watches/">Wear OS &amp; Pebble</a>
+      <a href="/desktop/">Desktop</a>
+      <a href="https://github.com/Giton22/kyllene">GitHub</a>
+      <a href="https://discord.gg/wCtyvQ3KcM">Discord</a>
+    </nav>
+  </div>
+</footer>
+</body>
+</html>

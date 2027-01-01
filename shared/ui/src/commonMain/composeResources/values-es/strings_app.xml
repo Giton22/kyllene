@@ -255,12 +255,13 @@
     <string name="connect_add_gateway">Añadir un Gateway</string>
     <string name="connect_add_gateway_detail">Conéctate a otro Gateway de Hermes Agent. Sigues con la sesión iniciada en los que guardaste.</string>
     <string name="connect_address">Dirección del Gateway</string>
-    <string name="connect_address_detail">Donde se ejecuta tu hermes dashboard: LAN, Tailscale o HTTPS.</string>
+    <string name="connect_address_detail">Donde se ejecuta Hermes: LAN, Tailscale o HTTPS. El puerto es 9120 con hermes webapp y 9119 con hermes dashboard.</string>
     <string name="connect_url_required">La URL del Gateway es obligatoria.</string>
     <string name="connect_url_scheme">La URL del Gateway debe empezar por http:// o https://, no por %1$s</string>
     <string name="connect_url_invalid">La URL del Gateway no es válida: %1$s</string>
     <string name="connect_url_no_host">La URL del Gateway no tiene host.</string>
-    <string name="connect_start_dashboard">Si el panel aún no está en marcha, ejecuta esto en el servidor:</string>
+    <string name="connect_start_dashboard">Si Hermes aún no está preparado para otros dispositivos, ejecuta esto en el servidor:</string>
+    <string name="connect_start_dashboard_legacy">Con una versión de Hermes anterior a la 1.0, ejecuta esto en su lugar:</string>
     <string name="connect_exposed">Esta dirección no es privada y no usa https://, así que tu contraseña y tus chats cruzarían internet sin cifrar. Usa https://, Tailscale o tu propia red.</string>
     <string name="connect_which_address">¿Qué dirección uso?</string>
     <string name="connect_behind_access">¿Detrás de Cloudflare Access?</string>
@@ -303,14 +304,14 @@
     <string name="connect_sign_in_unsupported">No compatible</string>
     <string name="connect_profiles">Perfiles</string>
     <string name="connect_no_sign_in">Ningún inicio de sesión que la app pueda usar</string>
-    <string name="connect_no_sign_in_detail">Este panel no ofrece ni un proveedor de usuario y contraseña ni inicio de sesión en el navegador. Actualiza Hermes o configura el proveedor de usuario y contraseña en el servidor.</string>
+    <string name="connect_no_sign_in_detail">Este panel no ofrece ni un proveedor de usuario y contraseña ni inicio de sesión en el navegador. Actualiza Hermes o configura el proveedor de usuario y contraseña en el servidor. Desde Hermes 1.0, ejecuta allí hermes webapp password y reinicia el Gateway.</string>
     <string name="connect_auth_off">La protección de acceso está desactivada</string>
-    <string name="connect_auth_off_detail">El panel solo escucha en loopback, así que otros dispositivos no podrán chatear. Inícialo con --host 0.0.0.0 y configura un proveedor de contraseña.</string>
+    <string name="connect_auth_off_detail">Hermes solo escucha en su propio equipo, así que otros dispositivos no podrán chatear. Ejecuta hermes webapp password y luego hermes webapp --host 0.0.0.0. Si usas hermes dashboard, inícialo con --host 0.0.0.0 y configura un proveedor de contraseña.</string>
     <string name="connect_guide_local">Misma wifi o red local</string>
-    <string name="connect_guide_local_detail">Usa la dirección local y el puerto del servidor, como 192.168.1.20:9119. Inicia el panel con --host 0.0.0.0 para que otros dispositivos lo alcancen.</string>
-    <string name="connect_guide_tailscale_detail">Activa Tailscale en este teléfono y usa la dirección Tailscale del servidor, como 100.64.0.1:9119 o su nombre .ts.net. También funciona fuera de casa.</string>
-    <string name="connect_guide_tailscale_detail_desktop">Activa Tailscale en este ordenador y usa la dirección Tailscale del servidor, como 100.64.0.1:9119 o su nombre .ts.net. También funciona fuera de casa.</string>
-    <string name="connect_guide_https_detail">Usa tu dirección https:// cuando el panel esté detrás de un proxy con certificado. El proxy también debe dejar pasar las actualizaciones WebSocket en /api/ws.</string>
+    <string name="connect_guide_local_detail">Usa la dirección local y el puerto del servidor, como 192.168.1.20:9120. Inicia hermes webapp (o hermes dashboard, puerto 9119) con --host 0.0.0.0 para que otros dispositivos lo alcancen.</string>
+    <string name="connect_guide_tailscale_detail">Activa Tailscale en este teléfono y usa la dirección Tailscale del servidor, como 100.64.0.1:9120 o su nombre .ts.net. También funciona fuera de casa.</string>
+    <string name="connect_guide_tailscale_detail_desktop">Activa Tailscale en este ordenador y usa la dirección Tailscale del servidor, como 100.64.0.1:9120 o su nombre .ts.net. También funciona fuera de casa.</string>
+    <string name="connect_guide_https_detail">Usa tu dirección https:// cuando Hermes esté detrás de Tailscale Serve o de un proxy con certificado. Con hermes webapp, ejecuta hermes webapp password, pon esa dirección en webapp.public_url, ejecuta hermes webapp y luego reinicia el Gateway. Un proxy también debe dejar pasar las actualizaciones WebSocket en /api/ws.</string>
 
     <string name="signin_title">Iniciar sesión</string>
     <string name="signin_detail_browser">Inicia sesión en %1$s en tu navegador, con la cuenta que usa su panel.</string>
@@ -386,14 +387,14 @@
     <string name="check_fix_allow_upgrades">Detrás de un proxy, permite las actualizaciones WebSocket en /api/ws.</string>
     <string name="check_fix_allow_upgrades_or_retry">Detrás de un proxy, permite las actualizaciones WebSocket en /api/ws; si no, vuelve a intentarlo.</string>
     <string name="check_fix_client_cert">Asigna al Gateway el certificado de cliente que pide este servidor (su alias en el almacén del sistema) y vuelve a comprobar.</string>
-    <string name="check_fix_dashboard_port">Usa el puerto propio del panel, 9119 por defecto. Detrás de un proxy, comprueba que reenvía al panel.</string>
+    <string name="check_fix_dashboard_port">Usa el puerto en el que sirve Hermes: por defecto, 9120 con hermes webapp y 9119 con hermes dashboard. Detrás de Tailscale Serve o de un proxy, comprueba que reenvía a ese puerto y, con hermes webapp, que webapp.public_url es tu dirección https://.</string>
     <string name="check_fix_check_access_token">Comprueba el Client ID y el Client Secret, y que la aplicación de Access tenga una política Service Auth que incluya este token.</string>
     <string name="check_fix_add_access_token">Añade un token de servicio de Cloudflare Access para este Gateway y da a la aplicación de Access una política Service Auth que lo incluya.</string>
     <string name="check_fix_check_pangolin_token">Comprueba el Token ID y el Token Secret de Pangolin, y que el token permita el acceso a este recurso.</string>
     <string name="check_fix_loopback">Esta dirección apunta a este teléfono, no al servidor. Usa la dirección local o de Tailscale del servidor.</string>
     <string name="check_fix_tailscale">Activa Tailscale en este teléfono y comprueba que el servidor está en línea en la misma tailnet.</string>
     <string name="check_fix_https">Comprueba que el dominio apunta al servidor, que su certificado es válido y que el proxy reenvía al panel.</string>
-    <string name="check_fix_local_network">Conéctate a la misma wifi o red que el servidor e inicia el panel con --host 0.0.0.0 para que otros dispositivos lo alcancen.</string>
+    <string name="check_fix_local_network">Conéctate a la misma wifi o red que el servidor e inicia hermes webapp (o hermes dashboard) con --host 0.0.0.0 para que otros dispositivos lo alcancen.</string>
     <string name="check_fix_reachable">Comprueba la dirección y el puerto, y que el servidor sea accesible desde este teléfono.</string>
 
     <!-- Imported desktop client certificates. -->

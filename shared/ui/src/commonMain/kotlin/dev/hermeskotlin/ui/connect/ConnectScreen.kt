@@ -234,7 +234,7 @@ internal fun ConnectView(
             state = url,
             focusRequester = urlFocus,
             label = stringResource(Res.string.connect_address),
-            placeholder = "100.64.0.1:9119",
+            placeholder = "100.64.0.1:9120",
             supportingText = stringResource(Res.string.connect_address_detail),
             error = state.urlError?.let { urlErrorText(it) },
             leadingIcon = Lucide.Globe,
@@ -252,6 +252,10 @@ internal fun ConnectView(
                     ConnectionChecklist(results = result.serverOnlyResults(), running = false)
                     if (result is ProbeResult.Unreachable) {
                         Hint(stringResource(Res.string.connect_start_dashboard))
+                        CodeLine("hermes webapp password")
+                        CodeLine("hermes webapp --host 0.0.0.0 --no-open")
+                        // The webapp command has no --host or password before Hermes 1.0.
+                        Hint(stringResource(Res.string.connect_start_dashboard_legacy))
                         CodeLine("hermes dashboard --host 0.0.0.0 --port 9119 --no-open")
                     }
                 }

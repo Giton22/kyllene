@@ -1,0 +1,455 @@
+<!doctype html>
+<html lang="hu">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kyllene: ingyenes Hermes Agent-alkalmazás Androidra</title>
+<meta name="description" content="A Kyllene ingyenes, nyílt forráskódú Hermes Agent-alkalmazás Androidra. Csatlakozz a vezérlőpultodhoz, csevegj, engedélyezz parancsokat, kövesd az ügynököd.">
+<meta name="theme-color" content="#0b0d14">
+<link rel="canonical" href="https://kyllene.app/hu/">
+<link rel="alternate" hreflang="en" href="https://kyllene.app/">
+<link rel="alternate" hreflang="de" href="https://kyllene.app/de/">
+<link rel="alternate" hreflang="es" href="https://kyllene.app/es/">
+<link rel="alternate" hreflang="fr" href="https://kyllene.app/fr/">
+<link rel="alternate" hreflang="hu" href="https://kyllene.app/hu/">
+<link rel="alternate" hreflang="pt-BR" href="https://kyllene.app/pt-br/">
+<link rel="alternate" hreflang="zh-CN" href="https://kyllene.app/zh-cn/">
+<link rel="alternate" hreflang="x-default" href="https://kyllene.app/">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/icon-180.png">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Kyllene">
+<meta property="og:locale" content="hu_HU">
+<meta property="og:url" content="https://kyllene.app/hu/">
+<meta property="og:title" content="Kyllene: ingyenes Hermes Agent-alkalmazás Androidra">
+<meta property="og:description" content="Ingyenes, nyílt forráskódú Hermes Agent-alkalmazás Androidra. Csevegj a Hermesszel, és hagyd jóvá a munkáját a telefonodról, fiók és külső szerver nélkül.">
+<meta property="og:image" content="https://kyllene.app/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Kyllene: ingyenes Hermes Agent-alkalmazás Androidra">
+<meta name="twitter:description" content="Ingyenes, nyílt forráskódú Hermes Agent-alkalmazás Androidra. Csevegj a Hermesszel, és hagyd jóvá a munkáját a telefonodról.">
+<meta name="twitter:image" content="https://kyllene.app/og.png">
+<link rel="preload" href="/fonts/geist.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/styles.css">
+<script src="/site.js" defer></script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  "name": "Kyllene",
+  "alternateName": ["Kyllene for Hermes Agent", "Kyllene Hermes Android app"],
+  "description": "Ingyenes, nyílt forráskódú Hermes Agent-alkalmazás Androidra: csatlakozz a saját Hermes-vezérlőpultodhoz, csevegj az ügynököddel, engedélyezd a műveleteit, és kövesd a munkáját Androidon, Wear OS-en, Pebble-ön, Windowson, macOS-en vagy Linuxon.",
+  "url": "https://kyllene.app/hu/",
+  "image": "https://kyllene.app/og.png",
+  "operatingSystem": "Android 8.0 vagy újabb, Wear OS, Pebble, Windows, macOS, Linux",
+  "applicationCategory": "UtilitiesApplication",
+  "downloadUrl": "https://github.com/Giton22/kyllene/releases/latest",
+  "license": "https://opensource.org/licenses/MIT",
+  "isAccessibleForFree": true,
+  "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
+  "author": { "@type": "Person", "name": "Giton22", "url": "https://github.com/Giton22" },
+  "sameAs": ["https://github.com/Giton22/kyllene"]
+}
+</script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "FAQPage",
+  "inLanguage": "hu",
+  "mainEntity": [
+    {
+      "@type": "Question",
+      "name": "Van Hermes Agent-alkalmazás Androidra?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Igen. A Kyllene natív Android-alkalmazás a Hermes Agenthez, Android 8.0-s vagy újabb rendszerre, kísérőalkalmazásokkal Wear OS-es és Pebble-órákhoz. Ingyenes és nyílt forráskódú, MIT-licenc alatt."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Kell saját Hermes-szerver?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Igen. A Kyllene a Hermes Agent vezérlőpultjához csatlakozik, amelyet a hermes webapp paranccsal indítasz el a szervereden, a homelabodon, egy VPS-en vagy a Tailneteden. A csevegéseid a telefonod és a Gateway-ed között maradnak."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Használhatom a Kyllene-t otthonon kívül is?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Igen, Tailscale-en vagy HTTPS-címen keresztül, Cloudflare Access mögötti Gateway-ekkel is. Az opcionális titkosított push bővítménnyel az értesítések a hálózatodon kívül is elérnek, Google-szolgáltatások nélkül."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Fut a Kyllene Windowson, Macen, Linuxon vagy iPhone-on?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Van asztali alkalmazás Windowsra, Apple Silicon chipes Macekre és Linuxra. Újabb, mint az Android-alkalmazás, és még kísérletiként van jelölve. iPhone-ra még nincs Kyllene."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "A Nous Research készíti a Kyllene-t?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Nem. A Nous Research a Hermes Agent készítője. A Kyllene független, MIT-licencű projekt, amely nyíltan, a GitHubon készül."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Honnan kapom a Kyllene frissítéseit?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Minden kiadás a GitHubon jelenik meg. A Kyllene szól, ha új kiadás érhető el, és az új APK telepítése után megmaradnak a bejelentkezésed és a beállításaid."
+      }
+    }
+  ]
+}
+</script>
+</head>
+<body>
+<a class="skip" href="#main">Ugrás a tartalomra</a>
+
+<header class="site-header">
+  <div class="wrap">
+    <a class="brand" href="#top">Kyllene</a>
+    <nav class="nav" aria-label="Főmenü">
+      <a href="#features">Funkciók</a>
+      <a href="#how">Kapcsolódás</a>
+      <a href="#guides">Útmutatók</a>
+      <a href="#privacy">Adatvédelem</a>
+      <a href="/desktop/" hreflang="en">Asztali gép</a>
+      <a href="https://github.com/Giton22/kyllene">GitHub</a>
+    </nav>
+    <details class="menu">
+      <summary aria-label="Menü">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+      </summary>
+      <nav aria-label="Főmenü">
+        <a href="#features">Funkciók</a>
+        <a href="#how">Kapcsolódás</a>
+        <a href="#guides">Útmutatók</a>
+        <a href="#privacy">Adatvédelem</a>
+        <a href="#faq">Kérdések</a>
+        <a href="#install">Telepítés</a>
+        <a href="/desktop/" hreflang="en">Windows, Mac és Linux</a>
+        <a href="https://github.com/Giton22/kyllene">GitHub</a>
+      </nav>
+    </details>
+    <a class="btn btn-primary btn-small" href="#install">Letöltés</a>
+  </div>
+</header>
+
+<main id="main">
+<section class="hero" id="top">
+  <svg class="hero-scene" viewBox="0 0 1440 800" preserveAspectRatio="xMidYMax slice" aria-hidden="true">
+    <defs>
+      <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0" stop-color="#0b0d14"/>
+        <stop offset="1" stop-color="#131b38"/>
+      </linearGradient>
+      <linearGradient id="sun" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0" stop-color="#ffc877"/>
+        <stop offset="1" stop-color="#ff6b3d"/>
+      </linearGradient>
+    </defs>
+    <rect width="1440" height="800" fill="url(#sky)"/>
+    <circle cx="1296" cy="556" r="56" fill="url(#sun)"/>
+    <path fill="#141c3c" d="M0 644 180 568 320 612 520 528 640 580 720 556 860 600 1040 520 1240 588 1440 548V800H0Z"/>
+    <path fill="#0f1530" d="M0 700 240 628 420 688 600 652 760 716 980 612 1200 676 1440 636V800H0Z"/>
+    <path fill="#0b0f1f" d="M0 760 300 704 560 756 820 720 1100 768 1440 716V800H0Z"/>
+  </svg>
+  <div class="wrap">
+    <div class="hero-copy">
+      <span class="eyebrow">Ingyenes, nyílt forráskódú Hermes Agent-alkalmazás Androidra</span>
+      <h1>Hermes Agent-alkalmazás az androidos telefonodra</h1>
+      <p class="lede">Csevegj az ügynököddel, engedélyezd a parancsait, és kövesd a munkáját a telefonodról. A Kyllene közvetlenül a saját szervereden futó Hermes-vezérlőpulthoz csatlakozik, fiók és köztes felhő nélkül. Most ismerkedsz a Hermesszel? <a href="/hermes-agent-on-phone/" hreflang="en">Előbb állítsd be a Hermes Agentet</a>.</p>
+      <div class="actions">
+        <a class="btn btn-primary" data-get-android href="/download/android">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg>
+          Letöltés Androidra
+        </a>
+        <a class="btn btn-ghost" data-second-action="{system}-verzió letöltése" href="https://github.com/Giton22/kyllene">Megnézem a GitHubon</a>
+      </div>
+      <p class="release mono"><a href="https://github.com/Giton22/kyllene" data-stars="{stars} csillag a GitHubon">Csillagozd a GitHubon</a> <a href="https://github.com/Giton22/kyllene/releases/latest" data-release>Legújabb kiadás</a></p>
+    </div>
+    <div class="stage">
+      <img class="phone" src="/screens/reply.jpg" width="840" height="1870" alt="A Hermes kész válasza gondolatmenettel, eszközhívásokkal és egy kódblokkal">
+      <div class="notif" role="group" aria-label="Példa egy engedélyt kérő értesítésre, amelyet ki is próbálhatsz">
+        <div class="notif-meta">
+          <span>Kyllene · homelab</span>
+          <span class="when"><span class="dot"></span>most</span>
+        </div>
+        <div class="notif-body">
+          <span class="notif-title">A Hermes egy parancsot futtatna</span>
+          <code>sudo systemctl start backup.service</code>
+        </div>
+        <div class="notif-actions">
+          <button type="button" data-answer="Engedélyezve, a Hermes folytatja a munkát">Engedélyezés</button>
+          <button type="button" data-answer="Elutasítva, a parancs nem fut le">Elutasítás</button>
+        </div>
+        <p class="notif-status" data-answer-status tabindex="-1"></p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="section band" id="how">
+  <div class="wrap">
+    <div class="section-head">
+      <span class="eyebrow">Kapcsolódás</span>
+      <h2>A telefonodtól egyenesen a Gateway-edig, közvetítő nélkül</h2>
+      <p>A Kyllene a szervereden, a homelabodon, egy VPS-en vagy a Tailneteden futó vezérlőpulthoz csatlakozik, ugyanúgy, mint a Hermes Desktop távoli Gateway-kapcsolata.</p>
+    </div>
+    <div class="route">
+      <div class="node">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="2" width="10" height="20" rx="2"/><path d="M11 18h2"/></svg>
+        <h3>Kyllene</h3>
+        <p>Az androidos telefonodon, 8.0-s vagy újabb verzión</p>
+      </div>
+      <div class="link mono">
+        <span class="muted">wifi · Tailscale · https</span>
+        <span class="line" aria-hidden="true"></span>
+        <span class="quiet">nincs Kyllene-szerver, nincs fiók</span>
+      </div>
+      <div class="node">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5h.01M7 16.5h.01"/></svg>
+        <h3 class="mono">hermes webapp</h3>
+        <p>A szervereden, ahol az ügynök fut</p>
+      </div>
+    </div>
+    <div class="facts">
+      <div><h3>Bejelentkezés a megszokott módon</h3><p>A vezérlőpult felhasználónevével és jelszavával, SSO-t vagy OIDC-t használó Gateway-eken pedig böngészős bejelentkezéssel</p></div>
+      <div><h3>Cloudflare Access mögött</h3><p>Szolgáltatási tokennel működik, és a Kyllene figyelmeztet, mielőtt titkosítatlanul küldene el egy jelszót</p></div>
+      <div><h3>Kapcsolat ellenőrzése</h3><p>Egyenként teszteli a szervert, a bejelentkezést és az élő kapcsolatot, és megmondja, mit kell javítani</p></div>
+    </div>
+  </div>
+</section>
+
+<section class="section" id="features">
+  <div class="wrap">
+    <div class="section-head">
+      <span class="eyebrow">Funkciók</span>
+      <h2>Amit az ügynököd az íróasztalnál végez, azt a kezedben lévő telefonról</h2>
+    </div>
+    <div class="features">
+      <div class="chat">
+        <div class="chat-head">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/></svg>
+          <h3>Csevegés</h3>
+        </div>
+        <div class="chat-grid">
+          <div><h3>Valós idejű válaszok</h3><p>Markdown, kód, matematika, gondolatmenet és eszköztevékenység, ahogy megérkeznek</p></div>
+          <div><h3>Küldés munka közben</h3><p>Tereld a futó választ, tedd sorba a következő promptot, vagy állítsd le</p></div>
+          <div><h3>Csevegésenként saját modell</h3><p>Modell, gondolkodási szint és gyors mód, csillagozott modellekkel</p></div>
+          <div><h3>Hang és fájlok</h3><p>Fotók, PDF-ek, diktálás és élő hanghívások</p></div>
+        </div>
+      </div>
+      <ul class="rows">
+        <li>
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 4 6v6c0 4.5 3.4 8 8 9 4.6-1 8-4.5 8-9V6z"/><path d="m9 12 2 2 4-4"/></svg>
+          <div><h3>Irányítás</h3><p>Parancsok engedélyezése, kérdések megválaszolása és alügynökök leállítása, akár egy értesítésből is</p></div>
+        </li>
+        <li>
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></svg>
+          <div><h3>Rendszerezés</h3><p>Munkamenetek keresése és kitűzése, <span class="tag"><span class="dot"></span>Rád vár</span> szűrővel, továbbá botok, szobák és ütemezett feladatok</p></div>
+        </li>
+        <li>
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.9 1.9 0 0 0 3.4 0"/></svg>
+          <div><h3>Mindig kapcsolatban</h3><p>Válasz egy értesítésből, opcionális titkosított push a hálózatodon kívülről, és a legutóbbi csevegések offline is</p></div>
+        </li>
+      </ul>
+    </div>
+    <div class="shots" role="group" aria-label="Képernyőképek">
+      <figure><img class="phone" src="/screens/working.jpg" width="840" height="1870" loading="lazy" alt="Egy futó kör, az állapota a beviteli mező fölött"><figcaption>Egy kör munka közben</figcaption></figure>
+      <figure><img class="phone" src="/screens/subagents.jpg" width="840" height="1870" loading="lazy" alt="Három alügynök dolgozik egymás mellett"><figcaption>Alügynökök egymás mellett</figcaption></figure>
+      <figure><img class="phone" src="/screens/bots.jpg" width="840" height="1870" loading="lazy" alt="A botok listája a rád váró ügyek postaládájával és a szobákkal"><figcaption>Botok és szobák</figcaption></figure>
+      <figure><img class="phone" src="/screens/voice.jpg" width="840" height="1870" loading="lazy" alt="Kihangosított hangalapú csevegés, éppen figyel"><figcaption>Hangalapú csevegés kéz nélkül</figcaption></figure>
+    </div>
+  </div>
+</section>
+
+<section class="section band" id="privacy">
+  <div class="wrap split">
+    <div class="section-head">
+      <span class="eyebrow">Adatvédelem</span>
+      <h2>Nincs Kyllene-fiók és nincs Kyllene-felhő</h2>
+      <p>Az alkalmazás a Gateway-eddel beszél. A kevés kivételt, például a frissítések keresését és a hivatkozás-előnézeteket, egyenként kikapcsolhatod.</p>
+    </div>
+    <ul class="checks">
+      <li><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>A bejelentkezés és az offline csevegések titkosítva, az Android Keystore-ban tárolt kulccsal</li>
+      <li><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m5.6 5.6 12.8 12.8"/></svg>Nincs analitika és nincs követés</li>
+      <li><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.9 1.9 0 0 0 3.4 0"/></svg>Az opcionális push a hálózatodon kívülről, a push bővítményen keresztül, végpontok közötti titkosítással érkezik, és nem kell hozzá Google-szolgáltatás</li>
+      <li><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="2" width="10" height="20" rx="2"/><path d="M11 18h2"/></svg>A telefoneszközök kikapcsolva maradnak, amíg egyenként be nem kapcsolod őket</li>
+    </ul>
+  </div>
+</section>
+
+<section class="section" id="faq">
+  <div class="wrap split">
+    <div class="section-head">
+      <span class="eyebrow">Kérdések</span>
+      <h2>A Hermes Agent használata androidos telefonról</h2>
+    </div>
+    <div class="faq">
+      <details open>
+        <summary>Van Hermes Agent-alkalmazás Androidra?</summary>
+        <p>Igen. A Kyllene natív Android-alkalmazás a Hermes Agenthez, Android 8.0-s vagy újabb rendszerre, kísérőalkalmazásokkal <a href="/watches/" hreflang="en">Wear OS-es és Pebble-órákhoz</a>. Ingyenes és nyílt forráskódú, MIT-licenc alatt.</p>
+      </details>
+      <details>
+        <summary>Kell saját Hermes-szerver?</summary>
+        <p>Igen. A Kyllene a Hermes Agent vezérlőpultjához csatlakozik, amelyet a <code>hermes webapp</code> paranccsal indítasz el a szervereden, a homelabodon, egy VPS-en vagy a Tailneteden. A csevegéseid a telefonod és a Gateway-ed között maradnak.</p>
+      </details>
+      <details>
+        <summary>Használhatom a Kyllene-t otthonon kívül is?</summary>
+        <p>Igen, <a href="/connect/" hreflang="en">Tailscale-en vagy HTTPS-címen</a> keresztül, Cloudflare Access mögötti Gateway-ekkel is. Az opcionális <a href="/push/" hreflang="en">titkosított push bővítménnyel</a> az értesítések a hálózatodon kívül is elérnek, Google-szolgáltatások nélkül.</p>
+      </details>
+      <details>
+        <summary>Fut a Kyllene Windowson, Macen, Linuxon vagy iPhone-on?</summary>
+        <p>Van <a href="/desktop/" hreflang="en">asztali alkalmazás</a> Windowsra, Apple Silicon chipes Macekre és Linuxra. Újabb, mint az Android-alkalmazás, és még kísérletiként van jelölve. iPhone-ra még nincs Kyllene.</p>
+      </details>
+      <details>
+        <summary>A Nous Research készíti a Kyllene-t?</summary>
+        <p>Nem. A Nous Research a Hermes Agent készítője. A Kyllene független, MIT-licencű projekt, amely nyíltan, a <a href="https://github.com/Giton22/kyllene">GitHubon</a> készül.</p>
+      </details>
+      <details>
+        <summary>Honnan kapom a Kyllene frissítéseit?</summary>
+        <p>Minden kiadás a GitHubon jelenik meg. A Kyllene szól, ha új kiadás érhető el, és az új APK telepítése után megmaradnak a bejelentkezésed és a beállításaid.</p>
+      </details>
+    </div>
+  </div>
+</section>
+
+<section class="section band" id="guides">
+  <div class="wrap">
+    <div class="section-head">
+      <span class="eyebrow">Útmutatók</span>
+      <h2>A Gateway, a titkosított push, az óra és az asztali alkalmazás beállítása</h2>
+      <p>Az útmutatók angol nyelvűek.</p>
+    </div>
+    <div class="guides-grid">
+      <a class="guide-card wide" href="/hermes-agent-on-phone/" hreflang="en">
+        <span class="eyebrow">Az alapoktól</span>
+        <h3>Most ismerkedsz a Hermesszel? Lépésről lépésre a telefonodig</h3>
+        <p>Telepítsd a Hermes Agentet a számítógépedre, hagyd futni a háttérben, és érd el a telefonodról otthon és úton is, minden parancsot kimásolhatsz.</p>
+        <span class="more">Kezdd itt →</span>
+      </a>
+      <a class="guide-card" href="/connect/" hreflang="en">
+        <span class="eyebrow">Hálózat</span>
+        <h3>A Hermes Agent csatlakoztatása Androidhoz</h3>
+        <p>Érd el a <code>hermes webapp</code> vezérlőpultot helyi wifin, Tailscale-en, HTTPS-en vagy Cloudflare Accessen keresztül, és keresd meg a hibát a Kapcsolat ellenőrzése funkcióval.</p>
+        <span class="more">Beállítási útmutató →</span>
+      </a>
+      <a class="guide-card" href="/push/" hreflang="en">
+        <span class="eyebrow">Értesítések</span>
+        <h3>Titkosított push Google-szolgáltatások nélkül</h3>
+        <p>Kapd meg a Hermes értesítéseit a hálózatodon kívül is a <code>herald-push</code> bővítménnyel, az ntfy-on keresztül, végpontok közötti titkosítással.</p>
+        <span class="more">Így működik a push →</span>
+      </a>
+      <a class="guide-card" href="/watches/" hreflang="en">
+        <span class="eyebrow">Órák</span>
+        <h3>Hermes Agent Wear OS-en és Pebble-ön</h3>
+        <p>Beszélj a Hermesszel a csuklódról, válts csevegések között, és csörögjön az órád a telefonoddal együtt, ha az ügynöknek jóváhagyás kell.</p>
+        <span class="more">Útmutató az órás alkalmazáshoz →</span>
+      </a>
+      <a class="guide-card" href="/desktop/" hreflang="en">
+        <span class="eyebrow">Asztali gép</span>
+        <h3>Kyllene Windowsra, Macre és Linuxra</h3>
+        <p>Ugyanazok a csevegések, botok és jóváhagyások egy asztali ablakban, billentyűparancsokkal és tálcaikonnal.</p>
+        <span class="more">Az asztali alkalmazás letöltése →</span>
+      </a>
+    </div>
+  </div>
+</section>
+
+<section class="section" id="install">
+  <div class="wrap install">
+    <div class="install-head">
+      <div class="section-head">
+        <span class="eyebrow">Telepítés</span>
+        <h2>A Kyllene telepítése Android 8.0-s vagy újabb rendszerre</h2>
+      </div>
+      <div class="actions">
+        <a class="btn btn-primary" href="/download/android">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg>
+          APK letöltése
+        </a>
+      </div>
+      <p class="release mono"><a href="https://github.com/Giton22/kyllene/releases/latest" data-release>Legújabb kiadás</a></p>
+      <div class="scan">
+        <img src="/hu/install-qr.svg" width="120" height="120" alt="QR-kód a kyllene.app/hu/#install címhez">
+        <p><strong>Számítógépen olvasod?</strong> Olvasd be a kódot a telefonoddal, hogy ott nyíljon meg ez az oldal</p>
+      </div>
+    </div>
+    <ol class="steps">
+      <li><div><h3>Töltsd le az APK-t</h3><p>Ez a változat szinte minden telefonon fut. A régebbi készülékekhez valók a <a href="https://github.com/Giton22/kyllene/releases/latest">kiadási oldalon</a> vannak</p></div></li>
+      <li><div><h3>Engedélyezd a telepítést</h3><p>Nyisd meg a fájlt, és amikor az Android rákérdez, engedélyezd a telepítést a böngésződből</p></div></li>
+      <li><div><h3>Csatlakozz a Gateway-edhez</h3><p>Add meg a vezérlőpultod címét, és jelentkezz be, a Kyllene pedig szól, ha frissítés érhető el</p></div></li>
+    </ol>
+  </div>
+  <div class="wrap">
+    <h3 class="platforms-title">Más platformokra is elérhető</h3>
+    <ul class="platforms">
+      <li>
+        <div><h4>Windows, Mac és Linux</h4><p>Kísérleti asztali alkalmazás</p></div>
+        <a class="btn btn-ghost btn-small" href="/desktop/" hreflang="en">Asztali letöltések</a>
+      </li>
+      <li>
+        <div><h4>Wear OS</h4><p>Telepítés az <code>adb</code> eszközzel, lásd az <a href="/watches/" hreflang="en">órás útmutatót</a></p></div>
+        <a class="btn btn-ghost btn-small" href="/download/wear" aria-label=".apk letöltése Wear OS-re">.apk letöltése</a>
+      </li>
+      <li>
+        <div><h4>Pebble</h4><p>Nyisd meg a telefonodon, és a Pebble alkalmazás telepíti</p></div>
+        <a class="btn btn-ghost btn-small" href="/download/pebble" aria-label=".pbw letöltése Pebble-re">.pbw letöltése</a>
+      </li>
+    </ul>
+  </div>
+</section>
+
+<section class="section band" id="community">
+  <div class="wrap community">
+    <div class="section-head">
+      <span class="eyebrow">Közösség</span>
+      <h2>Nyíltan fejlesztve, a felhasználóival együtt</h2>
+      <p>A Kyllene sok funkciója és javítása a felhasználóitól származik. Kérj segítséget a beállításhoz, jelents hibát, vagy javasold, mi jöjjön ezután.</p>
+    </div>
+    <div class="actions">
+      <a class="btn btn-ghost" href="https://discord.gg/wCtyvQ3KcM">Csatlakozz a Discordhoz</a>
+      <a class="btn btn-ghost" href="https://github.com/Giton22/kyllene">Csillagozd a GitHubon</a>
+    </div>
+  </div>
+</section>
+</main>
+
+<footer class="site-footer">
+  <div class="wrap">
+    <div>
+      <a class="brand" href="#top">Kyllene</a>
+      <p>Független, MIT-licencű Hermes Agent-alkalmazás Androidra, amelyet nem a Nous Research készített, és hivatalosan sem támogat</p>
+    </div>
+    <nav aria-label="Lábléc">
+      <a href="/connect/" hreflang="en">Csatlakozási útmutató</a>
+      <a href="/push/" hreflang="en">Titkosított push</a>
+      <a href="/watches/" hreflang="en">Wear OS és Pebble</a>
+      <a href="/desktop/" hreflang="en">Asztali gép</a>
+      <a href="https://github.com/Giton22/kyllene">GitHub</a>
+      <a href="https://discord.gg/wCtyvQ3KcM">Discord</a>
+      <a href="https://github.com/sponsors/Giton22">Támogatás</a>
+      <a href="https://ko-fi.com/giton">Ko-fi</a>
+    </nav>
+    <nav class="langs" aria-label="Nyelv">
+      <a href="/" hreflang="en" lang="en">English</a>
+      <a href="/de/" hreflang="de" lang="de">Deutsch</a>
+      <a href="/es/" hreflang="es" lang="es">Español</a>
+      <a href="/fr/" hreflang="fr" lang="fr">Français</a>
+      <a href="/hu/" hreflang="hu" lang="hu" aria-current="page">Magyar</a>
+      <a href="/pt-br/" hreflang="pt-BR" lang="pt-BR">Português (Brasil)</a>
+      <a href="/zh-cn/" hreflang="zh-CN" lang="zh-CN">简体中文</a>
+    </nav>
+  </div>
+</footer>
+</body>
+</html>

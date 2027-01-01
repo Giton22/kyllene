@@ -75,7 +75,14 @@ Never show private data: no real chats, prompts, scheduled jobs, bots or gateway
 The landing page at [kyllene.app](https://kyllene.app) is the static site in `website/`: plain HTML and CSS, no build
 step. Preview it with any static server, for example `npx http-server website`, and check it at 375 px wide as well as
 on a desktop. Its screenshots are copies from `docs/screenshots`, so the same rules apply. A merge to `master` that
-changes `website/` deploys it to Cloudflare Pages (`.github/workflows/website.yml`). By hand, maintainers run:
+changes `website/` deploys it to Cloudflare Pages (`.github/workflows/website.yml`).
+
+The homepage also comes in the app's other languages, one file each (`website/de/index.html` and so on). A change to
+`website/index.html` goes into every one of them in the same PR; the guides are in English only.
+
+`website/_worker.js` sends `/download/android`, `/download/windows` and the like to that file in the newest release, by
+the names `release.yml` gives them: rename a file there and rename it in the worker too. A static server doesn't run the
+worker, so preview those links with `npx wrangler pages dev website`. By hand, maintainers deploy with:
 
 ```bash
 npx wrangler pages deploy website --project-name kyllene --branch master

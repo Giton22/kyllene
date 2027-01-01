@@ -1,0 +1,215 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>How to use Hermes Agent from your phone, from zero · Kyllene</title>
+<meta name="description" content="Install Hermes Agent, keep it running and chat with it from your Android phone, at home or away. Every command for Linux, macOS and Windows, with Tailscale.">
+<meta name="theme-color" content="#0b0d14">
+<link rel="canonical" href="https://kyllene.app/hermes-agent-on-phone/">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/icon-180.png">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="Kyllene">
+<meta property="og:url" content="https://kyllene.app/hermes-agent-on-phone/">
+<meta property="og:title" content="How to use Hermes Agent from your phone, from zero">
+<meta property="og:description" content="Install Hermes Agent, keep it running and chat with it from your Android phone, at home or away.">
+<meta property="og:image" content="https://kyllene.app/og.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="preload" href="/fonts/geist.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/styles.css">
+<script src="/site.js" defer></script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "TechArticle",
+  "headline": "How to use Hermes Agent from your phone, from zero",
+  "description": "Install Hermes Agent, keep it running and chat with it from your Android phone, at home or away.",
+  "url": "https://kyllene.app/hermes-agent-on-phone/",
+  "image": "https://kyllene.app/og.png",
+  "inLanguage": "en",
+  "datePublished": "2026-12-22",
+  "dateModified": "2026-12-22",
+  "author": { "@type": "Person", "name": "Giton22", "url": "https://github.com/Giton22" }
+}
+</script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "BreadcrumbList",
+  "itemListElement": [
+    { "@type": "ListItem", "position": 1, "name": "Kyllene", "item": "https://kyllene.app/" },
+    { "@type": "ListItem", "position": 2, "name": "Hermes Agent on your phone", "item": "https://kyllene.app/hermes-agent-on-phone/" }
+  ]
+}
+</script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="site-header">
+  <div class="wrap">
+    <a class="brand" href="/">Kyllene</a>
+    <nav class="nav" aria-label="Main">
+      <a href="/#features">Features</a>
+      <a href="/connect/">Connect</a>
+      <a href="/push/">Encrypted push</a>
+      <a href="/watches/">Watches</a>
+      <a href="/desktop/">Desktop</a>
+      <a href="https://github.com/Giton22/kyllene">GitHub</a>
+    </nav>
+    <details class="menu">
+      <summary aria-label="Menu">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+      </summary>
+      <nav aria-label="Main">
+        <a href="/">Home</a>
+        <a href="/hermes-agent-on-phone/" aria-current="page">Start from zero</a>
+        <a href="/connect/">Connect guide</a>
+        <a href="/push/">Encrypted push</a>
+        <a href="/watches/">Wear OS &amp; Pebble</a>
+        <a href="/desktop/">Windows, Mac &amp; Linux</a>
+        <a href="/#install">Install</a>
+        <a href="https://github.com/Giton22/kyllene">GitHub</a>
+      </nav>
+    </details>
+    <a class="btn btn-primary btn-small" href="/#install">Download</a>
+  </div>
+</header>
+
+<main id="main">
+<section class="article-hero band">
+  <div class="wrap">
+    <nav class="breadcrumb" aria-label="Breadcrumb">
+      <a href="/">Kyllene</a>
+      <span aria-hidden="true">/</span>
+      <span>Start from zero</span>
+    </nav>
+    <span class="eyebrow">Beginner's guide</span>
+    <h1>How to use Hermes Agent from your phone</h1>
+    <p class="lede">Hermes Agent runs on a computer you own. This guide installs it there, keeps it running, and connects your Android phone to it privately, at home or away. You don't need to have used Hermes before.</p>
+  </div>
+</section>
+
+<section class="section">
+  <div class="wrap prose">
+    <h2>What you need</h2>
+    <ul>
+      <li><strong>A computer that stays on:</strong> a home server, an old laptop, a Mac mini or a rented VPS, with Linux, macOS or Windows. Your phone can only reach Hermes while that computer is awake.</li>
+      <li><strong>An Android phone</strong> with Android 8.0 or newer.</li>
+      <li><strong>An AI model for Hermes to use.</strong> The setup asks which one: a subscription you already have, an API key, a model on your own hardware, or a free one when Hermes offers it.</li>
+      <li><strong>A <a href="https://tailscale.com">Tailscale</a> account</strong>, if you want to reach Hermes away from home. It links your own devices in a private network, so you don't open anything to the internet.</li>
+    </ul>
+
+    <h2>1. Install Hermes Agent</h2>
+    <p>Already have Hermes? Run <code>hermes update</code>, because these steps need version 1.0 or newer. Then go to step 2.</p>
+    <p>On Linux or macOS, run this in a terminal on the computer:</p>
+    <pre><code>curl -fsSL https://hermesagent.com/install.sh | bash</code></pre>
+    <p>On Windows, run this in PowerShell:</p>
+    <pre><code>iex (irm https://hermesagent.com/install.ps1)</code></pre>
+    <p>The installer asks how you want to power Hermes, which is where you choose the model. If it also asks to run Hermes in the background, say yes. When it's done, open a new terminal and start a chat:</p>
+    <pre><code>hermes</code></pre>
+    <p>Ask it something small and wait for a real answer, then type <code>/exit</code> to leave the chat. If you skipped the installer's questions, run <code>hermes setup</code> first.</p>
+    <p>If you don't get an answer, fix that before you go on, because the phone uses this same setup. <code>hermes doctor</code> finds most problems, and Hermes has its own <a href="https://hermesagent.com/docs/getting-started/quickstart">quickstart</a>.</p>
+
+    <h2>2. Keep it running in the background</h2>
+    <p>The part your phone talks to is called the gateway. Install it as a service, so it keeps running after you close the terminal:</p>
+    <pre><code>hermes gateway install
+hermes gateway start
+hermes gateway status</code></pre>
+    <p>If it asks questions, press Enter to accept its suggestions. If the installer already set the service up, it says so, and you can go on.</p>
+    <ul>
+      <li><strong>On Linux,</strong> it may print a <code>sudo loginctl enable-linger</code> command. Run it, or Hermes stops when you log out. This matters most on a VPS.</li>
+      <li><strong>On Windows and macOS,</strong> the gateway starts when you sign in to the computer, so sign in again after a restart.</li>
+    </ul>
+
+    <h2>3. Set a password</h2>
+    <pre><code>hermes webapp password --username me</code></pre>
+    <p>It asks for the password twice. Make it long and don't reuse one: whoever signs in can use your agent, and your agent can run commands on that computer.</p>
+
+    <h2>4. Give your phone a way in</h2>
+    <p>Hermes only listens to its own computer until you say otherwise. Pick one of these. The first <code>hermes webapp</code> command builds some files and can take several minutes, so let it finish.</p>
+
+    <h3>At home and away, with Tailscale (recommended)</h3>
+    <p>Install <a href="https://tailscale.com/download">Tailscale</a> on the computer and on your phone, and sign in to the same account on both. Then, in a new terminal on the computer:</p>
+    <pre><code>tailscale serve --bg 9120</code></pre>
+    <p>On Linux you may need <code>sudo</code> in front. If a Mac says <code>command not found</code>, use <code>/Applications/Tailscale.app/Contents/MacOS/Tailscale</code> in place of <code>tailscale</code>. The first time, Tailscale can ask you to approve HTTPS in your browser: open the link, then run the command again. It prints your private address, which looks like <code>https://my-server.tail1234.ts.net</code>. Tell Hermes that address and turn the connection on:</p>
+    <pre><code>hermes config set webapp.public_url https://my-server.tail1234.ts.net
+hermes webapp --host 127.0.0.1 --no-open
+hermes gateway restart
+hermes webapp --status</code></pre>
+    <p>Use your own address in the first line. The last line should answer <code>Serving at http://127.0.0.1:9120</code>. If it's still starting, wait a moment and run that line again. On your phone you use the <code>https://</code> address, without a port.</p>
+
+    <h3>Only at home, over Wi-Fi</h3>
+    <p>This needs no extra account, but the connection isn't encrypted, so use it only on a network you trust:</p>
+    <pre><code>hermes webapp --host 0.0.0.0 --no-open</code></pre>
+    <p>Your address is the computer's local IP address and port 9120, for example <code>192.168.1.20:9120</code>. If Windows or macOS asks whether to allow connections, allow them on private networks. The question may name Python, which Hermes runs on. A Linux firewall won't ask, so open TCP port 9120 for your local network yourself.</p>
+
+    <div class="callout">
+      <p><strong>Don't forward port 9120 on your router.</strong> That would put your agent on the public internet without encryption. If you use Tailscale, choose <code>tailscale serve</code> and not <code>tailscale funnel</code>, which is public.</p>
+    </div>
+
+    <h2>5. Connect your phone</h2>
+    <ol>
+      <li><a href="/download/android">Download Kyllene</a> on your phone, open the file, and allow the install when Android asks. It's free and open source, and there's no Kyllene account.</li>
+      <li>If you use Tailscale, check that it's switched on in the Tailscale app.</li>
+      <li>In Kyllene, enter your address and tap <strong>Test connection</strong>. It should say that Hermes is reachable.</li>
+      <li>Tap <strong>Continue to sign in</strong>, then enter the username and password from step 3.</li>
+      <li>Send a message. Your chats from the computer are in the list too, so you can carry on where you left off.</li>
+    </ol>
+
+    <h2>If it doesn't connect</h2>
+    <ul>
+      <li><strong>No answer at all:</strong> check that the computer is awake, that Tailscale is on at both ends, and that <code>hermes webapp --status</code> says <code>Serving</code>.</li>
+      <li><strong>It works on the computer but the Tailscale address is refused:</strong> the address in <code>webapp.public_url</code> has to match the one Tailscale printed. Set it again, then run <code>hermes gateway restart</code>.</li>
+      <li><strong><code>--status</code> says <code>Unavailable</code>:</strong> read the reason it prints. If no sign-in is set up, do step 3, then run <code>hermes gateway restart</code>.</li>
+      <li><strong><code>--status</code> says the Webapp is off:</strong> run the <code>hermes webapp</code> command from step 4 again.</li>
+      <li><strong>It worked yesterday:</strong> run <code>hermes gateway status</code> to see whether the gateway is still running. On Windows and macOS, sign in to the computer after a restart. On Linux, run <code>sudo loginctl enable-linger $USER</code> once, so it survives logging out.</li>
+    </ul>
+    <p>Once you're signed in, <strong>Settings → Check connection</strong> in Kyllene tests each step and says what to fix. You can also ask on <a href="https://discord.gg/wCtyvQ3KcM">Discord</a>.</p>
+
+    <h2>Password or Nous account?</h2>
+    <p>Hermes itself recommends signing in with a Nous account instead of a password, above all if your address is reachable from the internet. To use that with your Tailscale address, run this on the computer:</p>
+    <pre><code>hermes auth add nous
+hermes webapp register --public-url https://my-server.tail1234.ts.net
+hermes gateway restart</code></pre>
+    <p>Then choose <strong>Sign in with browser</strong> in Kyllene. The password from step 3 keeps working next to it. Once the browser sign-in works, remove the password:</p>
+    <pre><code>hermes config unset dashboard.basic_auth
+hermes gateway restart</code></pre>
+
+    <h2>What to do next</h2>
+    <ul>
+      <li><a href="/push/">Turn on encrypted push</a>, so Hermes can reach you when your phone isn't connected to it.</li>
+      <li><a href="/connect/">Read the connection guide</a> for Cloudflare Access and your own HTTPS address.</li>
+      <li><a href="/watches/">Add your watch</a>, or <a href="/desktop/">use Kyllene on another computer</a>.</li>
+    </ul>
+
+    <p>Written in December 2026 for Hermes Agent 1.0.8 and Kyllene 0.24.0.</p>
+
+    <div class="actions">
+      <a class="btn btn-primary" href="/#install">Download Kyllene for Android</a>
+      <a class="btn btn-ghost" href="https://github.com/Giton22/kyllene">View on GitHub</a>
+    </div>
+  </div>
+</section>
+</main>
+
+<footer class="site-footer">
+  <div class="wrap">
+    <div>
+      <a class="brand" href="/">Kyllene</a>
+      <p>An independent, MIT-licensed Hermes Agent Android app, not made or endorsed by Nous Research</p>
+    </div>
+    <nav aria-label="Footer">
+      <a href="/hermes-agent-on-phone/">Start from zero</a>
+      <a href="/connect/">Connect guide</a>
+      <a href="/push/">Encrypted push</a>
+      <a href="/watches/">Wear OS &amp; Pebble</a>
+      <a href="/desktop/">Desktop</a>
+      <a href="https://github.com/Giton22/kyllene">GitHub</a>
+      <a href="https://discord.gg/wCtyvQ3KcM">Discord</a>
+    </nav>
+  </div>
+</footer>
+</body>
+</html>

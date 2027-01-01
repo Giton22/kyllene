@@ -1,0 +1,455 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kyllene：Hermes Agent Android 应用</title>
+<meta name="description" content="Kyllene 是免费开源的 Hermes Agent Android（安卓）应用。连接你自己的 Hermes 控制台，在手机上对话、批准命令，随时跟进智能体的工作。">
+<meta name="theme-color" content="#0b0d14">
+<link rel="canonical" href="https://kyllene.app/zh-cn/">
+<link rel="alternate" hreflang="en" href="https://kyllene.app/">
+<link rel="alternate" hreflang="de" href="https://kyllene.app/de/">
+<link rel="alternate" hreflang="es" href="https://kyllene.app/es/">
+<link rel="alternate" hreflang="fr" href="https://kyllene.app/fr/">
+<link rel="alternate" hreflang="hu" href="https://kyllene.app/hu/">
+<link rel="alternate" hreflang="pt-BR" href="https://kyllene.app/pt-br/">
+<link rel="alternate" hreflang="zh-CN" href="https://kyllene.app/zh-cn/">
+<link rel="alternate" hreflang="x-default" href="https://kyllene.app/">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/icon-180.png">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Kyllene">
+<meta property="og:locale" content="zh_CN">
+<meta property="og:url" content="https://kyllene.app/zh-cn/">
+<meta property="og:title" content="Kyllene：Hermes Agent Android 应用">
+<meta property="og:description" content="免费开源的 Hermes Agent Android 应用。在手机上与 Hermes 对话、批准它的操作，无需账号，也不经过第三方服务器。">
+<meta property="og:image" content="https://kyllene.app/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Kyllene：Hermes Agent Android 应用">
+<meta name="twitter:description" content="免费开源的 Hermes Agent Android 应用。在手机上与 Hermes 对话、批准它的操作。">
+<meta name="twitter:image" content="https://kyllene.app/og.png">
+<link rel="preload" href="/fonts/geist.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/styles.css">
+<script src="/site.js" defer></script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  "name": "Kyllene",
+  "alternateName": ["Kyllene for Hermes Agent", "Kyllene Hermes Android app"],
+  "description": "免费开源的 Hermes Agent Android 应用：连接你自己的 Hermes 控制台，在 Android、Wear OS、Pebble、Windows、macOS 或 Linux 上与智能体对话、批准它的操作并跟进它的工作。",
+  "url": "https://kyllene.app/zh-cn/",
+  "image": "https://kyllene.app/og.png",
+  "operatingSystem": "Android 8.0 或更高版本, Wear OS, Pebble, Windows, macOS, Linux",
+  "applicationCategory": "UtilitiesApplication",
+  "downloadUrl": "https://github.com/Giton22/kyllene/releases/latest",
+  "license": "https://opensource.org/licenses/MIT",
+  "isAccessibleForFree": true,
+  "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
+  "author": { "@type": "Person", "name": "Giton22", "url": "https://github.com/Giton22" },
+  "sameAs": ["https://github.com/Giton22/kyllene"]
+}
+</script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "FAQPage",
+  "inLanguage": "zh-CN",
+  "mainEntity": [
+    {
+      "@type": "Question",
+      "name": "有没有适用于 Android 的 Hermes Agent 应用？",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "有。Kyllene 是 Hermes Agent 的原生 Android 应用，支持 Android 8.0 及更高版本，还提供 Wear OS 和 Pebble 手表的配套应用。它免费开源，采用 MIT 许可证。"
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "我需要自己的 Hermes 服务器吗？",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "需要。Kyllene 连接的是 Hermes Agent 的控制台，在你的服务器、家庭实验室、VPS 或 Tailnet 上用 hermes webapp 启动。你的对话只在你的手机和网关之间往来。"
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "不在家时也能用 Kyllene 吗？",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "可以，通过 Tailscale 或 HTTPS 地址连接即可，位于 Cloudflare Access 之后的网关也支持。配合可选的加密推送插件，离开你的网络也能收到通知，而且无需 Google 服务。"
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Kyllene 能在 Windows、Mac、Linux 或 iPhone 上运行吗？",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "有适用于 Windows、Apple 芯片 Mac 和 Linux 的桌面应用。它比 Android 应用推出得晚，目前仍标记为实验性。Kyllene 暂时还没有 iPhone 应用。"
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Kyllene 是 Nous Research 开发的吗？",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "不是。Hermes Agent 由 Nous Research 开发。Kyllene 是采用 MIT 许可证的独立项目，在 GitHub 上公开开发。"
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "在哪里获取 Kyllene 的更新？",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "每个版本都发布在 GitHub 上。有新版本时 Kyllene 会提醒你，安装新的 APK 后，登录状态和设置都会保留。"
+      }
+    }
+  ]
+}
+</script>
+</head>
+<body>
+<a class="skip" href="#main">跳到正文</a>
+
+<header class="site-header">
+  <div class="wrap">
+    <a class="brand" href="#top">Kyllene</a>
+    <nav class="nav" aria-label="主导航">
+      <a href="#features">功能</a>
+      <a href="#how">连接方式</a>
+      <a href="#guides">指南</a>
+      <a href="#privacy">隐私</a>
+      <a href="/desktop/" hreflang="en">桌面版</a>
+      <a href="https://github.com/Giton22/kyllene">GitHub</a>
+    </nav>
+    <details class="menu">
+      <summary aria-label="菜单">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+      </summary>
+      <nav aria-label="主导航">
+        <a href="#features">功能</a>
+        <a href="#how">连接方式</a>
+        <a href="#guides">指南</a>
+        <a href="#privacy">隐私</a>
+        <a href="#faq">常见问题</a>
+        <a href="#install">安装</a>
+        <a href="/desktop/" hreflang="en">Windows、Mac 和 Linux</a>
+        <a href="https://github.com/Giton22/kyllene">GitHub</a>
+      </nav>
+    </details>
+    <a class="btn btn-primary btn-small" href="#install">下载</a>
+  </div>
+</header>
+
+<main id="main">
+<section class="hero" id="top">
+  <svg class="hero-scene" viewBox="0 0 1440 800" preserveAspectRatio="xMidYMax slice" aria-hidden="true">
+    <defs>
+      <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0" stop-color="#0b0d14"/>
+        <stop offset="1" stop-color="#131b38"/>
+      </linearGradient>
+      <linearGradient id="sun" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0" stop-color="#ffc877"/>
+        <stop offset="1" stop-color="#ff6b3d"/>
+      </linearGradient>
+    </defs>
+    <rect width="1440" height="800" fill="url(#sky)"/>
+    <circle cx="1296" cy="556" r="56" fill="url(#sun)"/>
+    <path fill="#141c3c" d="M0 644 180 568 320 612 520 528 640 580 720 556 860 600 1040 520 1240 588 1440 548V800H0Z"/>
+    <path fill="#0f1530" d="M0 700 240 628 420 688 600 652 760 716 980 612 1200 676 1440 636V800H0Z"/>
+    <path fill="#0b0f1f" d="M0 760 300 704 560 756 820 720 1100 768 1440 716V800H0Z"/>
+  </svg>
+  <div class="wrap">
+    <div class="hero-copy">
+      <span class="eyebrow">免费开源的 Hermes Agent Android 应用</span>
+      <h1>Hermes Agent Android <span class="keep">手机应用</span></h1>
+      <p class="lede">在手机上与智能体对话、批准它的命令、跟进它的工作。Kyllene 直接连接你自己服务器上的 Hermes 控制台，无需账号，中间也不经过任何云服务。刚接触 Hermes？<a href="/hermes-agent-on-phone/" hreflang="en">请先部署 Hermes Agent</a>。</p>
+      <div class="actions">
+        <a class="btn btn-primary" data-get-android href="/download/android">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg>
+          下载 Android 版
+        </a>
+        <a class="btn btn-ghost" data-second-action="下载 {system} 版" href="https://github.com/Giton22/kyllene">在 GitHub 上查看</a>
+      </div>
+      <p class="release mono"><a href="https://github.com/Giton22/kyllene" data-stars="GitHub 上 {stars} 颗星">在 GitHub 上点星</a> <a href="https://github.com/Giton22/kyllene/releases/latest" data-release>最新版本</a></p>
+    </div>
+    <div class="stage">
+      <img class="phone" src="/screens/reply.jpg" width="840" height="1870" alt="Hermes 已完成的一条回复，包含推理过程、工具调用和代码块">
+      <div class="notif" role="group" aria-label="审批通知示例，可以点按试试">
+        <div class="notif-meta">
+          <span>Kyllene · homelab</span>
+          <span class="when"><span class="dot"></span>刚刚</span>
+        </div>
+        <div class="notif-body">
+          <span class="notif-title">Hermes 想运行一条命令</span>
+          <code>sudo systemctl start backup.service</code>
+        </div>
+        <div class="notif-actions">
+          <button type="button" data-answer="已批准，Hermes 继续工作">批准</button>
+          <button type="button" data-answer="已拒绝，这条命令不会运行">拒绝</button>
+        </div>
+        <p class="notif-status" data-answer-status tabindex="-1"></p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="section band" id="how">
+  <div class="wrap">
+    <div class="section-head">
+      <span class="eyebrow">连接方式</span>
+      <h2>从手机直连你的网关，中间不经过任何第三方</h2>
+      <p>Kyllene 连接你的服务器、家庭实验室、VPS 或 Tailnet 上的控制台，方式与 Hermes Desktop 的远程网关相同。</p>
+    </div>
+    <div class="route">
+      <div class="node">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="2" width="10" height="20" rx="2"/><path d="M11 18h2"/></svg>
+        <h3>Kyllene</h3>
+        <p>在你的 Android 手机上，需要 8.0 或更高版本</p>
+      </div>
+      <div class="link mono">
+        <span class="muted">Wi-Fi · Tailscale · https</span>
+        <span class="line" aria-hidden="true"></span>
+        <span class="quiet">没有 Kyllene 服务器，也无需账号</span>
+      </div>
+      <div class="node">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5h.01M7 16.5h.01"/></svg>
+        <h3 class="mono">hermes webapp</h3>
+        <p>在你的服务器上，也就是智能体运行的地方</p>
+      </div>
+    </div>
+    <div class="facts">
+      <div><h3>沿用平时的登录方式</h3><p>使用控制台的用户名和密码，或在支持 SSO 和 OIDC 的网关上通过浏览器登录</p></div>
+      <div><h3>位于 Cloudflare Access 之后</h3><p>可使用服务令牌连接；以未加密方式发送密码前，Kyllene 会先提醒你</p></div>
+      <div><h3>检查连接</h3><p>逐项测试服务器、登录和实时连接，并告诉你该修复什么</p></div>
+    </div>
+  </div>
+</section>
+
+<section class="section" id="features">
+  <div class="wrap">
+    <div class="section-head">
+      <span class="eyebrow">功能</span>
+      <h2>智能体在电脑前做的事，用手里的手机就能掌握</h2>
+    </div>
+    <div class="features">
+      <div class="chat">
+        <div class="chat-head">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/></svg>
+          <h3>对话</h3>
+        </div>
+        <div class="chat-grid">
+          <div><h3>流式回复</h3><p>Markdown、代码、数学公式、推理过程和工具活动，边生成边显示</p></div>
+          <div><h3>运行中也能发消息</h3><p>引导正在生成的回复、把下一条提示排进队列，或者直接停止</p></div>
+          <div><h3>每个对话一个模型</h3><p>可选模型、思考强度和快速模式，还能收藏常用模型</p></div>
+          <div><h3>语音和文件</h3><p>照片、PDF、语音输入和实时语音通话</p></div>
+        </div>
+      </div>
+      <ul class="rows">
+        <li>
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 4 6v6c0 4.5 3.4 8 8 9 4.6-1 8-4.5 8-9V6z"/><path d="m9 12 2 2 4-4"/></svg>
+          <div><h3>掌控</h3><p>批准命令、回答问题、停止子智能体，在通知里也能操作</p></div>
+        </li>
+        <li>
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></svg>
+          <div><h3>整理</h3><p>搜索和置顶会话，用 <span class="tag"><span class="dot"></span>待你处理</span> 筛选，另有机器人、房间和定时任务</p></div>
+        </li>
+        <li>
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.9 1.9 0 0 0 3.4 0"/></svg>
+          <div><h3>保持连接</h3><p>在通知里直接回复，可选的加密推送让你在外网也能收到消息，最近的对话离线也能查看</p></div>
+        </li>
+      </ul>
+    </div>
+    <div class="shots" role="group" aria-label="截图">
+      <figure><img class="phone" src="/screens/working.jpg" width="840" height="1870" loading="lazy" alt="正在运行的一轮，状态显示在输入框上方"><figcaption>运行中的一轮</figcaption></figure>
+      <figure><img class="phone" src="/screens/subagents.jpg" width="840" height="1870" loading="lazy" alt="三个子智能体并排工作"><figcaption>子智能体并排工作</figcaption></figure>
+      <figure><img class="phone" src="/screens/bots.jpg" width="840" height="1870" loading="lazy" alt="机器人列表，包含待你处理的收件箱和房间"><figcaption>机器人和房间</figcaption></figure>
+      <figure><img class="phone" src="/screens/voice.jpg" width="840" height="1870" loading="lazy" alt="免提语音对话，正在聆听"><figcaption>免提语音</figcaption></figure>
+    </div>
+  </div>
+</section>
+
+<section class="section band" id="privacy">
+  <div class="wrap split">
+    <div class="section-head">
+      <span class="eyebrow">隐私</span>
+      <h2>没有 Kyllene 账号，也没有 Kyllene 云</h2>
+      <p>应用只与你的网关通信。少数例外，比如检查更新和链接预览，都可以分别关闭。</p>
+    </div>
+    <ul class="checks">
+      <li><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>登录信息和离线对话使用 Android Keystore 中的密钥加密</li>
+      <li><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m5.6 5.6 12.8 12.8"/></svg>没有数据分析，也没有追踪</li>
+      <li><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.9 1.9 0 0 0 3.4 0"/></svg>可选的外网推送通过推送插件实现，端到端加密，且不需要 Google 服务</li>
+      <li><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="2" width="10" height="20" rx="2"/><path d="M11 18h2"/></svg>手机工具默认关闭，需要你逐个开启</li>
+    </ul>
+  </div>
+</section>
+
+<section class="section" id="faq">
+  <div class="wrap split">
+    <div class="section-head">
+      <span class="eyebrow">常见问题</span>
+      <h2>在 Android 手机上使用 Hermes Agent</h2>
+    </div>
+    <div class="faq">
+      <details open>
+        <summary>有没有适用于 Android 的 Hermes Agent 应用？</summary>
+        <p>有。Kyllene 是 Hermes Agent 的原生 Android 应用，支持 Android 8.0 及更高版本，还提供 <a href="/watches/" hreflang="en">Wear OS 和 Pebble 手表</a>的配套应用。它免费开源，采用 MIT 许可证。</p>
+      </details>
+      <details>
+        <summary>我需要自己的 Hermes 服务器吗？</summary>
+        <p>需要。Kyllene 连接的是 Hermes Agent 的控制台，在你的服务器、家庭实验室、VPS 或 Tailnet 上用 <code>hermes webapp</code> 启动。你的对话只在你的手机和网关之间往来。</p>
+      </details>
+      <details>
+        <summary>不在家时也能用 Kyllene 吗？</summary>
+        <p>可以，通过 <a href="/connect/" hreflang="en">Tailscale 或 HTTPS 地址</a>连接即可，位于 Cloudflare Access 之后的网关也支持。配合可选的<a href="/push/" hreflang="en">加密推送插件</a>，离开你的网络也能收到通知，而且无需 Google 服务。</p>
+      </details>
+      <details>
+        <summary>Kyllene 能在 Windows、Mac、Linux 或 iPhone 上运行吗？</summary>
+        <p>有适用于 Windows、Apple 芯片 Mac 和 Linux 的<a href="/desktop/" hreflang="en">桌面应用</a>。它比 Android 应用推出得晚，目前仍标记为实验性。Kyllene 暂时还没有 iPhone 应用。</p>
+      </details>
+      <details>
+        <summary>Kyllene 是 Nous Research 开发的吗？</summary>
+        <p>不是。Hermes Agent 由 Nous Research 开发。Kyllene 是采用 MIT 许可证的独立项目，在 <a href="https://github.com/Giton22/kyllene">GitHub</a> 上公开开发。</p>
+      </details>
+      <details>
+        <summary>在哪里获取 Kyllene 的更新？</summary>
+        <p>每个版本都发布在 GitHub 上。有新版本时 Kyllene 会提醒你，安装新的 APK 后，登录状态和设置都会保留。</p>
+      </details>
+    </div>
+  </div>
+</section>
+
+<section class="section band" id="guides">
+  <div class="wrap">
+    <div class="section-head">
+      <span class="eyebrow">指南</span>
+      <h2>设置网关、加密推送、手表和桌面版</h2>
+      <p>以下指南为英文。</p>
+    </div>
+    <div class="guides-grid">
+      <a class="guide-card wide" href="/hermes-agent-on-phone/" hreflang="en">
+        <span class="eyebrow">从零开始</span>
+        <h3>刚接触 Hermes？一步步把它带到手机上</h3>
+        <p>在电脑上安装 Hermes Agent，让它在后台持续运行，在家或外出时都能用手机连接，所有命令均可直接复制。</p>
+        <span class="more">从这里开始 →</span>
+      </a>
+      <a class="guide-card" href="/connect/" hreflang="en">
+        <span class="eyebrow">网络</span>
+        <h3>将 Hermes Agent 连接到 Android</h3>
+        <p>通过局域网 Wi-Fi、Tailscale、HTTPS 或 Cloudflare Access 访问 <code>hermes webapp</code>，并用“检查连接”排查问题。</p>
+        <span class="more">阅读设置指南 →</span>
+      </a>
+      <a class="guide-card" href="/push/" hreflang="en">
+        <span class="eyebrow">通知</span>
+        <h3>无需 Google 服务的加密推送</h3>
+        <p>借助 <code>herald-push</code> 插件，经 ntfy 端到端加密传送，离开你的网络也能收到 Hermes 的通知。</p>
+        <span class="more">了解推送原理 →</span>
+      </a>
+      <a class="guide-card" href="/watches/" hreflang="en">
+        <span class="eyebrow">手表</span>
+        <h3>Wear OS 和 Pebble 上的 Hermes Agent</h3>
+        <p>抬腕与 Hermes 交谈、切换对话，智能体需要你批准时，手表会和手机一起响铃。</p>
+        <span class="more">手表配套指南 →</span>
+      </a>
+      <a class="guide-card" href="/desktop/" hreflang="en">
+        <span class="eyebrow">桌面版</span>
+        <h3>Kyllene 的 Windows、Mac 和 Linux 版</h3>
+        <p>同样的对话、机器人和审批，搬进桌面窗口，还支持键盘快捷键和托盘图标。</p>
+        <span class="more">获取桌面应用 →</span>
+      </a>
+    </div>
+  </div>
+</section>
+
+<section class="section" id="install">
+  <div class="wrap install">
+    <div class="install-head">
+      <div class="section-head">
+        <span class="eyebrow">安装</span>
+        <h2>在 Android 8.0 或更高版本上安装 Kyllene</h2>
+      </div>
+      <div class="actions">
+        <a class="btn btn-primary" href="/download/android">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg>
+          下载 APK
+        </a>
+      </div>
+      <p class="release mono"><a href="https://github.com/Giton22/kyllene/releases/latest" data-release>最新版本</a></p>
+      <div class="scan">
+        <img src="/zh-cn/install-qr.svg" width="120" height="120" alt="kyllene.app/zh-cn/#install 的二维码">
+        <p><strong>正在电脑上浏览？</strong>用手机扫描二维码，即可在手机上打开本页</p>
+      </div>
+    </div>
+    <ol class="steps">
+      <li><div><h3>下载 APK</h3><p>此版本几乎适用于所有手机。适用于旧设备的版本可在<a href="https://github.com/Giton22/kyllene/releases/latest">发布页面</a>找到</p></div></li>
+      <li><div><h3>允许安装</h3><p>打开文件，Android 询问时，允许从浏览器安装</p></div></li>
+      <li><div><h3>连接到你的网关</h3><p>输入控制台的地址并登录，有更新时 Kyllene 会告诉你</p></div></li>
+    </ol>
+  </div>
+  <div class="wrap">
+    <h3 class="platforms-title">也支持以下平台</h3>
+    <ul class="platforms">
+      <li>
+        <div><h4>Windows、Mac 和 Linux</h4><p>实验性的桌面应用</p></div>
+        <a class="btn btn-ghost btn-small" href="/desktop/" hreflang="en">查看桌面版下载</a>
+      </li>
+      <li>
+        <div><h4>Wear OS</h4><p>用 <code>adb</code> 安装，参见<a href="/watches/" hreflang="en">手表指南</a></p></div>
+        <a class="btn btn-ghost btn-small" href="/download/wear" aria-label="下载 Wear OS 版 .apk">下载 .apk</a>
+      </li>
+      <li>
+        <div><h4>Pebble</h4><p>在手机上打开，Pebble 应用会完成安装</p></div>
+        <a class="btn btn-ghost btn-small" href="/download/pebble" aria-label="下载 Pebble 版 .pbw">下载 .pbw</a>
+      </li>
+    </ul>
+  </div>
+</section>
+
+<section class="section band" id="community">
+  <div class="wrap community">
+    <div class="section-head">
+      <span class="eyebrow">社区</span>
+      <h2>公开开发，与用户一起打造</h2>
+      <p>Kyllene 的许多功能和修复都来自用户。你可以为自己的部署寻求帮助、报告 bug，或者建议接下来做什么。</p>
+    </div>
+    <div class="actions">
+      <a class="btn btn-ghost" href="https://discord.gg/wCtyvQ3KcM">加入 Discord</a>
+      <a class="btn btn-ghost" href="https://github.com/Giton22/kyllene">在 GitHub 上点星</a>
+    </div>
+  </div>
+</section>
+</main>
+
+<footer class="site-footer">
+  <div class="wrap">
+    <div>
+      <a class="brand" href="#top">Kyllene</a>
+      <p>独立开发、采用 MIT 许可证的 Hermes Agent Android 应用，并非由 Nous Research 开发或背书</p>
+    </div>
+    <nav aria-label="页脚">
+      <a href="/connect/" hreflang="en">连接指南</a>
+      <a href="/push/" hreflang="en">加密推送</a>
+      <a href="/watches/" hreflang="en">Wear OS 和 Pebble</a>
+      <a href="/desktop/" hreflang="en">桌面版</a>
+      <a href="https://github.com/Giton22/kyllene">GitHub</a>
+      <a href="https://discord.gg/wCtyvQ3KcM">Discord</a>
+      <a href="https://github.com/sponsors/Giton22">赞助</a>
+      <a href="https://ko-fi.com/giton">Ko-fi</a>
+    </nav>
+    <nav class="langs" aria-label="语言">
+      <a href="/" hreflang="en" lang="en">English</a>
+      <a href="/de/" hreflang="de" lang="de">Deutsch</a>
+      <a href="/es/" hreflang="es" lang="es">Español</a>
+      <a href="/fr/" hreflang="fr" lang="fr">Français</a>
+      <a href="/hu/" hreflang="hu" lang="hu">Magyar</a>
+      <a href="/pt-br/" hreflang="pt-BR" lang="pt-BR">Português (Brasil)</a>
+      <a href="/zh-cn/" hreflang="zh-CN" lang="zh-CN" aria-current="page">简体中文</a>
+    </nav>
+  </div>
+</footer>
+</body>
+</html>
