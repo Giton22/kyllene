@@ -3,6 +3,7 @@ package dev.hermeskotlin.ui.chat
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.text.contextmenu.builder.item
 import androidx.compose.foundation.text.contextmenu.modifier.appendTextContextMenuComponents
+import androidx.compose.foundation.text.contextmenu.modifier.filterTextContextMenuComponents
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.text.selection.SelectionState
 import androidx.compose.runtime.Composable
@@ -27,31 +28,63 @@ internal actual fun PlatformCommentableSelection(
 ) {
     val state = remember { SelectionState() }
     probe?.selected = { state.selectedTexts.any { it.text.isNotEmpty() } }
-    if (onAction == null) {
+    val searchTheWeb = rememberWebSearch()
+    val processTextHandlers = rememberProcessTextHandlers()
+    if (onAction == null && searchTheWeb == null) {
         SelectionContainer(state = state, content = content)
         return
     }
     val host = LocalCommentHost.current
     val latestOnAction by rememberUpdatedState(onAction)
     val labels = SelectionAction.entries.associateWith { stringResource(it.label) }
+    val webSearchLabel = stringResource(Res.string.chat_select_web_search)
     SelectionContainer(
         state = state,
-        modifier = Modifier.appendTextContextMenuComponents {
-            // They act on the selection: a desktop's right-click on text with nothing selected offers only Select
-            // all. A phone's toolbar shows only for a selection, as it always has.
-            if (isDesktop && state.selectedTexts.none { it.text.isNotEmpty() }) return@appendTextContextMenuComponents
-            SelectionAction.entries.forEach { action ->
-                if (action == SelectionAction.AskAside && host?.canAskAside() != true) return@forEach
-                item(key = action, label = labels.getValue(action)) {
-                    anchorOf(state)?.let { latestOnAction(action, it) }
-                    state.clear()
-                    close()
+        modifier = Modifier
+            .filterTextContextMenuComponents { !isProcessTextHandler(it) }
+            .appendTextContextMenuComponents {
+                if (searchTheWeb != null) {
+                    // Where Android's own menus put it: with the basics (Copy, Select all), ahead of other apps'
+                    // PROCESS_TEXT handlers (Bing's "Ask Bing"). Compose lists those handlers before anything an
+                    // app adds, so the chat drops them and adds them again here, behind Web search.
+                    separator()
+                    item(key = WebSearchKey, label = webSearchLabel) {
+                        val text = state.selectedTexts.joinToString("\n") { it.text }.trim()
+                        if (text.isNotEmpty()) searchTheWeb(text)
+                        state.clear()
+                        close()
+                    }
+                    processTextHandlers.forEachIndexed { index, handler ->
+                        item(key = ProcessTextMenuKey(index), label = handler.label) {
+                            val text = state.selectedTexts.joinToString("\n") { it.text }.trim()
+                            if (text.isNotEmpty()) handler.onText(text)
+                            state.clear()
+                            close()
+                        }
+                    }
+                    separator()
                 }
-            }
-        },
+                val action = latestOnAction
+                // They act on the selection: a desktop's right-click on text with nothing selected offers only Select
+                // all. A phone's toolbar shows only for a selection, as it always has.
+                if (action != null && !(isDesktop && state.selectedTexts.none { it.text.isNotEmpty() })) {
+                    SelectionAction.entries.forEach { entry ->
+                        if (entry == SelectionAction.AskAside && host?.canAskAside() != true) return@forEach
+                        item(key = entry, label = labels.getValue(entry)) {
+                            anchorOf(state)?.let { anchor -> action(entry, anchor) }
+                            state.clear()
+                            close()
+                        }
+                    }
+                }
+            },
         content = content,
     )
 }
+
+private object WebSearchKey
+
+private class ProcessTextMenuKey(val index: Int)
 
 private val SelectionAction.label: StringResource
     get() = when (this) {
