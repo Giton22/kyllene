@@ -380,6 +380,13 @@ data class ChatState(
     /** The stored messages shown are the gateway's: none failed to load, and they aren't the device's saved copy. */
     val historyRead: Boolean get() = historyError == null && savedCopyAt == null
 
+    /**
+     * The reply the loaded messages begin with, when its turn may have begun before them: it's missing the steps on the
+     * pages not loaded yet, so what it counts is only part of the turn. A saved copy can't tell, so there it may be too.
+     */
+    val partialReplyKey: String?
+        get() = (messages.firstOrNull() as? ChatMessage.Assistant)?.key?.takeIf { olderMessages || savedCopyAt != null }
+
     /** Prompts or replies exist, so the stored row does too; command output or notices alone don't make one. */
     val hasConversation: Boolean get() = messages.any { it is ChatMessage.User || it is ChatMessage.Assistant }
 }

@@ -4,9 +4,7 @@ import dev.hermeskotlin.core.chat.ChatMessage
 import dev.hermeskotlin.core.chat.TranscriptEvent
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFalse
 import kotlin.test.assertNull
-import kotlin.test.assertTrue
 
 /** Where the "New messages" line goes when a chat opens with messages since it was last read. */
 class UnreadDividerTest {
@@ -55,21 +53,6 @@ class UnreadDividerTest {
     }
 
     @Test
-    fun olderPagesLoadWhileEverythingLoadedIsStillNew() {
-        val allNew = listOf(prompt("p9", 900.0), reply("r9", 910.0))
-
-        assertTrue(needsOlderForUnread(allNew, readUpTo = 100.0, olderMessages = true))
-        assertFalse(needsOlderForUnread(allNew, readUpTo = 100.0, olderMessages = false))
-    }
-
-    @Test
-    fun noOlderPageIsNeededOnceTheLastLookIsInView() {
-        val messages = listOf(prompt("p1", 100.0), reply("r1", 110.0), reply("r2", 300.0))
-
-        assertFalse(needsOlderForUnread(messages, readUpTo = 150.0, olderMessages = true))
-    }
-
-    @Test
     fun anotherBotsMessageThatGotNoAnswerStillGetsTheLine() {
         val messages = listOf(prompt("p1", 100.0), reply("r1", 110.0), fromBot("b1", 200.0))
 
@@ -94,7 +77,7 @@ class UnreadDividerTest {
         val progress = ChatMessage.Assistant("progress", timestamp = 200.0, commentary = listOf("Checking the logs."))
         val messages = listOf(prompt("p1", 100.0), progress, reply("r2", 210.0))
 
-        assertEquals(UnreadLineStep.Above("progress"), unreadLineStep(messages, 110.0, olderMessages = false, pagesLoaded = 0))
+        assertEquals("progress", openingUnreadKey(messages, 110.0, moreBefore = false))
         assertEquals("r2", firstUnreadKey(messages, 200.0))
     }
 
@@ -106,42 +89,31 @@ class UnreadDividerTest {
     }
 
     @Test
-    fun anOlderBotMessageCountsAsReadAndTellsPagingTheLastLookIsInView() {
+    fun anOlderBotMessageCountsAsReadAndShowsTheLastLookIsInView() {
         val messages = listOf(fromBot("b0", 100.0), reply("r1", 300.0))
 
-        assertFalse(needsOlderForUnread(messages, readUpTo = 150.0, olderMessages = true))
-        assertEquals("r1", firstUnreadKey(messages, readUpTo = 150.0))
+        assertEquals("r1", openingUnreadKey(messages, readUpTo = 150.0, moreBefore = true))
     }
 
     @Test
-    fun olderPagesAreFetchedUpToTheLimit() {
+    fun everythingLoadedBeingNewLeavesNoLineWhenThereIsMoreBefore() {
         val allNew = listOf(prompt("p9", 900.0), reply("r9", 910.0))
 
-        assertEquals(UnreadLineStep.LoadOlder, unreadLineStep(allNew, readUpTo = 100.0, olderMessages = true, pagesLoaded = 0))
-        assertEquals(UnreadLineStep.LoadOlder, unreadLineStep(allNew, readUpTo = 100.0, olderMessages = true, pagesLoaded = UNREAD_PAGE_LIMIT - 1))
-    }
-
-    @Test
-    fun pastThePageLimitThereIsNoLineRatherThanAWrongOne() {
-        // Still nothing older than the last look after every page worth fetching: the first new message is
-        // further back, so a line above the oldest loaded one would have new messages above it.
-        val allNew = listOf(prompt("p9", 900.0), reply("r9", 910.0))
-
-        assertEquals(UnreadLineStep.None, unreadLineStep(allNew, readUpTo = 100.0, olderMessages = true, pagesLoaded = UNREAD_PAGE_LIMIT))
+        assertNull(openingUnreadKey(allNew, readUpTo = 100.0, moreBefore = true))
     }
 
     @Test
     fun theWholeHistoryLoadedAndAllNewPutsTheLineAtTheTop() {
         val allNew = listOf(prompt("p1", 900.0), reply("r1", 910.0))
 
-        assertEquals(UnreadLineStep.Above("p1"), unreadLineStep(allNew, readUpTo = 100.0, olderMessages = false, pagesLoaded = 0))
+        assertEquals("p1", openingUnreadKey(allNew, readUpTo = 100.0, moreBefore = false))
     }
 
     @Test
-    fun onceTheLastLookIsInViewTheLineIsPlaced() {
+    fun withTheLastLookInViewTheLineIsPlaced() {
         val messages = listOf(prompt("p1", 100.0), reply("r1", 110.0), reply("r2", 300.0))
 
-        assertEquals(UnreadLineStep.Above("r2"), unreadLineStep(messages, readUpTo = 150.0, olderMessages = true, pagesLoaded = 0))
+        assertEquals("r2", openingUnreadKey(messages, readUpTo = 150.0, moreBefore = true))
     }
 
     @Test

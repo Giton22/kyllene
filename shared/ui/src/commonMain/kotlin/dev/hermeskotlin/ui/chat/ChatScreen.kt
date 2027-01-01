@@ -102,6 +102,7 @@ import dev.hermeskotlin.core.media.GatewayFile
 import dev.hermeskotlin.core.media.LinkPreview
 import dev.hermeskotlin.designsystem.components.LocalFileLinks
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.first
 import kotlin.math.abs
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
@@ -174,6 +175,7 @@ import dev.hermeskotlin.designsystem.components.ScrollbarBox
 import androidx.compose.foundation.lazy.LazyListLayoutInfo
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.foundation.layout.exclude
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
@@ -1374,7 +1376,7 @@ internal fun ChatView(
             // open; the first message sends it down to the foot. A phone keeps it under the thumb.
             var paneHeight by remember { mutableIntStateOf(0) }
             var paneWidth by remember { mutableIntStateOf(0) }
-            val centred = isDesktop && state.historyLoaded && state.messages.isEmpty() && state.historyError == null
+            val centred = isDesktop && state.historyLoaded && state.messages.isEmpty() && !state.olderMessages && state.historyError == null
             // 0 held in the middle, 1 at the foot.
             val toFoot by animateFloatAsState(if (centred) 0f else 1f, label = "dock")
             // The composer alone, without a list of suggestions over it: what's held in place, so a slash list opens
@@ -1437,9 +1439,10 @@ internal fun ChatView(
             val found = activeFoundKey.takeIf { findOpen && match >= 0 }
             LaunchedEffect(found) {
                 val index = listed.indexOfFirst { it.key == found }
-                if (index >= 0) {
-                    composerFold.onNavigate()
-                    composerFold.list?.animateScrollToItem(index)
+                val list = composerFold.list
+                if (index >= 0 && list != null) {
+                    composerFold.onNavigate(index < list.firstVisibleItemIndex || (index == list.firstVisibleItemIndex && list.firstVisibleItemScrollOffset > 0))
+                    list.animateScrollToItem(index)
                 }
             }
             if (findOpen) {
@@ -1496,7 +1499,7 @@ internal fun ChatView(
                     Shortcut.ModelPicker -> true.also { onOpenModels() }
                     Shortcut.PageUp, Shortcut.PageDown -> {
                         val list = composerFold.list ?: return@ShortcutHandler false
-                        composerFold.onNavigate()
+                        composerFold.onNavigate(shortcut == Shortcut.PageUp)
                         val page = list.layoutInfo.viewportSize.height * PAGE_SCROLL
                         shortcutScope.launch { list.animateScrollBy(if (shortcut == Shortcut.PageUp) -page else page) }
                         true
@@ -1507,7 +1510,7 @@ internal fun ChatView(
                         val list = composerFold.list ?: return@ShortcutHandler false
                         if (actions.composer.text.isNotEmpty()) return@ShortcutHandler false
                         if (focusHeld.value && !composerFold.typing) return@ShortcutHandler false
-                        composerFold.onNavigate()
+                        composerFold.onNavigate(shortcut == Shortcut.ScrollTop)
                         shortcutScope.launch { if (shortcut == Shortcut.ScrollTop) list.scrollToItem(0) else list.animateToEnd() }
                         true
                     }
@@ -1567,9 +1570,11 @@ internal fun ChatView(
                             Modifier.fillMaxSize().then(if (controlHaze != null) Modifier.hazeSource(controlHaze, zIndex = -1f) else Modifier),
                         )
                     }
-                    if (state.historyLoaded && state.messages.isNotEmpty()) {
+                    // The newest page can come to no message at all; the chat isn't a new one then.
+                    if (state.historyLoaded && (state.messages.isNotEmpty() || state.olderMessages)) {
                         val viewport = with(density) { galleryPaneHeight.toDp() } - listInset
                         CompositionLocalProvider(
+                            LocalRunningReveals provides remember { mutableStateSetOf() },
                             LocalGalleryViewport provides viewport,
                             LocalMediaCache provides mediaCache,
                             LocalMediaLoader provides mediaLoader,
@@ -1614,6 +1619,7 @@ internal fun ChatView(
                                     olderMessages = state.olderMessages,
                                     loadingOlder = state.loadingOlder,
                                     savedCopy = state.savedCopyAt != null,
+                                    partialReply = state.partialReplyKey,
                                     bottomInset = listInset,
                                     controlsInsetPx = controlsInsetPx,
                                     controlHaze = controlHaze,
@@ -2511,6 +2517,8 @@ internal fun Messages(
     loadingOlder: Boolean,
     /** Replaced by current history when the gateway answers; its unread position is provisional. */
     savedCopy: Boolean,
+    /** The reply whose turn began before what's loaded ([ChatState.partialReplyKey]). */
+    partialReply: String?,
     bottomInset: Dp,
     /** How high the dock really stands in px, read during placement for what floats just above it. */
     controlsInsetPx: () -> Int,
@@ -2614,10 +2622,20 @@ internal fun Messages(
             }
         }
     }
+    // The reader last moved up through the chat, and no page has been asked for since. What they scroll while a page
+    // is on its way doesn't count, so one swipe doesn't ask for two.
+    var readingBack by remember { mutableStateOf(false) }
+    val pageOnItsWay by rememberUpdatedState(loadingOlder)
+    fun moved(back: Boolean) {
+        if (!pageOnItsWay) readingBack = back
+    }
     // The composer folds by how near the end the list stands; scrolling back up lets go of one opened by a tap.
     DisposableEffect(listState, fold, visit) {
         fold.list = listState
-        fold.onNavigate = { readerNavigated = true }
+        fold.onNavigate = { back ->
+            readerNavigated = true
+            moved(back)
+        }
         onDispose {
             fold.list = null
             fold.onNavigate = {}
@@ -2625,13 +2643,75 @@ internal fun Messages(
         }
     }
     LaunchedEffect(fold) { snapshotFlow { pinned }.collect { fold.following = it } }
-    // Nearing the top loads the page before. It goes in above, keyed, so the list keeps what's on screen in place.
+    // Scrolling up near the top loads the page before. It goes in above, keyed, so the list keeps what's on screen in
+    // place. Each page takes a move by the reader: a page of tool calls can add a single message, or none, so being
+    // near the top alone would load page after page of a chat just opened.
     val nearTop by remember { derivedStateOf { listState.firstVisibleItemIndex <= OLDER_PAGE_LEAD } }
-    LaunchedEffect(nearTop, olderMessages, loadingOlder, messages.size) {
-        if (nearTop && olderMessages && !loadingOlder) actions.loadOlder()
+    LaunchedEffect(nearTop, readingBack, olderMessages, loadingOlder) {
+        if (loadingOlder) readingBack = false
+        else if (nearTop && readingBack && olderMessages) {
+            readingBack = false
+            actions.loadOlder()
+        }
+    }
+    val readBackScroll = remember {
+        object : NestedScrollConnection {
+            private var before = listState.position()
+
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                before = listState.position()
+                return Offset.Zero
+            }
+
+            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+                // By where the list went: what a box inside a message scrolled is in [consumed] too. What's left over
+                // counts as well: at the very top, or in a list too short to scroll, the list goes nowhere.
+                val now = listState.position()
+                if (now != before) moved(back = now < before) else if (available.y != 0f) moved(back = available.y > 0f)
+                return Offset.Zero
+            }
+        }
+    }
+    // Moves that don't pass through nested scrolling: the scrollbar, which sets the list's place at once, and a screen
+    // reader's scroll action. Not the list following its end, nor rows that came or went above, which change where the
+    // same message stands.
+    var scrollbarHeld by remember { mutableStateOf(false) }
+    LaunchedEffect(listState) {
+        var before = listState.position()
+        snapshotFlow { listState.position() to (!pinned && (scrollbarHeld || listState.isScrollInProgress)) }.collect { (now, scrolling) ->
+            if (scrolling && now.count == before.count && now < before) moved(back = true)
+            before = now
+        }
+    }
+    // Whether the page the chat opened on leaves room on the screen, and so gets one more. Settled once a visit, by the
+    // gateway's page and not the saved copy before it, and kept while the list is off the screen.
+    var fillDecided by remember(visit) { mutableStateOf(saved?.takeIf { it.visit == visit }?.fillDecided ?: false) }
+    val canFill by rememberUpdatedState(olderMessages && !loadingOlder)
+    val revealing = LocalRunningReveals.current
+    LaunchedEffect(visit, savedCopy, fillDecided) {
+        if (savedCopy || fillDecided) return@LaunchedEffect
+        // The layout can still be the saved copy's, which may hold as many rows. A reply longer than in that copy then
+        // opens to its height.
+        awaitLayout()
+        snapshotFlow {
+            revealing.isEmpty() && listState.layoutInfo.let { it.totalItemsCount > 0 && it.viewportSize.height > 0 }
+        }.first { it }
+        awaitLayout()
+        fillDecided = true
+        if (canFill && !listState.canScrollForward && !listState.canScrollBackward) actions.loadOlder()
+    }
+    // A page can hold nothing to show, as when the chat ends in background turns the bot kept silent about. There is
+    // nothing to scroll then, so pages load until one shows something, which takes the place of the one to fill the
+    // screen. Asked once for what's loaded, and again after a reconnect: a page that couldn't be read changes nothing.
+    var askedWithNothingShown by remember(visit, connected) { mutableStateOf<List<ChatMessage>?>(null) }
+    LaunchedEffect(messages.isEmpty(), transcript, olderMessages, loadingOlder, savedCopy, askedWithNothingShown) {
+        if (messages.isNotEmpty() || !olderMessages || loadingOlder || savedCopy || transcript == askedWithNothingShown) return@LaunchedEffect
+        askedWithNothingShown = transcript
+        fillDecided = true
+        actions.loadOlder()
     }
     val readBackTravel = with(LocalDensity.current) { READ_BACK_TRAVEL.toPx() }
-    val readBack = remember(readBackTravel, fold) { ReadBackDetector(readBackTravel, onScroll = { fold.onNavigate() }) { fold.heldOpen = false } }
+    val readBack = remember(readBackTravel, fold, visit) { ReadBackDetector(readBackTravel, onScroll = { readerNavigated = true }) { fold.heldOpen = false } }
     // A prompt just sent here is always shown, wherever the reader was. One sent elsewhere, or a stored one coming
     // in with history, only pulls a reader who hasn't moved.
     // The newest message when the list came back where the reader was: it isn't news, so it pulls no one.
@@ -2663,13 +2743,11 @@ internal fun Messages(
     val newBelow = awayFromBottom && replySeen.new
     // Where the messages that came since the chat was last read begin. It stays put for the rest of this visit,
     // so reading on doesn't move or remove it under the reader; the next visit starts from the new last look.
-    // Older pages load first while every loaded message is still new.
+    // While every loaded message is new, the first of them may be on an older page: no line then, and the chat
+    // opens at its end.
     // A saved copy may omit older unread messages or contain rows the gateway no longer serves.
     // Discover the boundary again against current history, without pulling a reader who has taken over.
     var unreadFrom by remember(readUpTo, savedCopy) { mutableStateOf(restored(sameCopy = true)?.unreadFrom) }
-    var unreadPagesLoaded by remember(readUpTo, savedCopy) { mutableStateOf(restored(sameCopy = true)?.unreadPagesLoaded ?: 0) }
-    // The oldest message when a page was last asked for: a reply streaming in reruns this before the page loads.
-    var unreadPageAskedAt by remember(readUpTo, savedCopy) { mutableStateOf<String?>(null) }
     // Kept as the list leaves the screen. Read through the latest composition: the values above are replaced, not
     // changed, when the read position or the saved copy changes.
     val viewport by rememberUpdatedState {
@@ -2680,45 +2758,36 @@ internal fun Messages(
             pinned = pinned,
             readUpTo = readUpTo,
             savedCopy = savedCopy,
+            fillDecided = fillDecided,
             readerNavigated = readerNavigated,
             visit = visit,
             unreadSettled = unreadSettled,
             positioned = positioned,
             unreadFrom = unreadFrom,
-            unreadPagesLoaded = unreadPagesLoaded,
             previews = previews,
         )
     }
     val saveViewport by rememberUpdatedState(onSaveViewport)
     DisposableEffect(listState) { onDispose { saveViewport?.invoke(viewport()) } }
-    LaunchedEffect(readUpTo, messages, olderMessages, loadingOlder, savedCopy) {
+    LaunchedEffect(readUpTo, messages, olderMessages, savedCopy) {
         if (readUpTo == null || unreadFrom != null || unreadSettled) return@LaunchedEffect
+        // Nothing shows yet; the page that does is on its way.
+        if (messages.isEmpty() && olderMessages) return@LaunchedEffect
         if (messages.any { it is ChatMessage.User && it.pending }) {
             unreadSettled = true
             positioned = true
             return@LaunchedEffect
         }
-        if (loadingOlder) return@LaunchedEffect
-        val key = when (val step = unreadLineStep(messages, readUpTo, olderMessages, unreadPagesLoaded)) {
-            UnreadLineStep.LoadOlder -> {
-                val oldest = messages.firstOrNull()?.key
-                if (oldest != unreadPageAskedAt) {
-                    unreadPageAskedAt = oldest
-                    unreadPagesLoaded++
-                    actions.loadOlder()
-                }
-                return@LaunchedEffect
+        // A saved copy holds only the newest rows, so it may go back further too.
+        val key = openingUnreadKey(messages, readUpTo, moreBefore = olderMessages || savedCopy)
+        if (key == null) {
+            if (!savedCopy) unreadSettled = true
+            if (!readerNavigated && messages.isNotEmpty()) {
+                pinned = true
+                listState.scrollToItem(messages.lastIndex, LIST_END)
             }
-            UnreadLineStep.None -> {
-                if (!savedCopy) unreadSettled = true
-                if (!readerNavigated && messages.isNotEmpty()) {
-                    pinned = true
-                    listState.scrollToItem(messages.lastIndex, LIST_END)
-                }
-                positioned = true
-                return@LaunchedEffect
-            }
-            is UnreadLineStep.Above -> step.key
+            positioned = true
+            return@LaunchedEffect
         }
         unreadFrom = key
         val index = messages.indexOfFirst { it.key == key }
@@ -2749,7 +2818,16 @@ internal fun Messages(
     }
     val unservable = remember(messages) { unservableEchoes(messages) }
     val unreadLine = remember(messages, unreadFrom, readUpTo) { unreadLineKey(messages, unreadFrom, readUpTo) }
-    BoxWithConstraints(Modifier.fillMaxSize()) {
+    BoxWithConstraints(Modifier.fillMaxSize().pointerInput(Unit) {
+        // At the very top the list doesn't take the wheel, so asking for more there is seen here, once nothing else took it.
+        awaitPointerEventScope {
+            while (true) {
+                val event = awaitPointerEvent(PointerEventPass.Final)
+                val change = event.changes.firstOrNull() ?: continue
+                if (event.type == PointerEventType.Scroll && !change.isConsumed && change.scrollDelta.y < 0f) moved(back = true)
+            }
+        }
+    }) {
         // The list spans the pane, so the wheel and the scrollbar work at its edges; what's read keeps to the
         // reading width in the middle. Desktop messages sit a little closer together, as a pointer's eye reads them.
         val side = 16.dp + ((maxWidth - READING_WIDTH) / 2).coerceAtLeast(0.dp)
@@ -2827,7 +2905,7 @@ internal fun Messages(
         val contentWidth = (maxWidth - side * 2).coerceAtLeast(0.dp)
         LazyColumn(
             state = listState,
-            modifier = Modifier.fillMaxSize().nestedScroll(readBack)
+            modifier = Modifier.fillMaxSize().nestedScroll(readBack).nestedScroll(readBackScroll)
                 .then(if (controlHaze != null) Modifier.hazeSource(controlHaze) else Modifier),
             contentPadding = PaddingValues(start = side, end = side, top = 12.dp, bottom = 12.dp + bottomInset),
             verticalArrangement = Arrangement.spacedBy(if (reveals.isEmpty()) gap else 0.dp, Alignment.Bottom),
@@ -2927,6 +3005,7 @@ internal fun Messages(
                                         rewind(MessageChange.Regenerate, prompt.key, message.key) { actions.regenerate(message.key) }
                                     },
                                     last = message.key == lastReply,
+                                    partial = message.key == partialReply,
                                     galleryAtEnd = index == messages.lastIndex,
                                     previews = previews,
                                     following = { pinned },
@@ -2974,7 +3053,13 @@ internal fun Messages(
                 .pointerInput(visit) {
                     awaitPointerEventScope {
                         while (true) {
-                            if (awaitPointerEvent(PointerEventPass.Initial).type == PointerEventType.Press) readerNavigated = true
+                            when (awaitPointerEvent(PointerEventPass.Initial).type) {
+                                PointerEventType.Press -> {
+                                    readerNavigated = true
+                                    scrollbarHeld = true
+                                }
+                                PointerEventType.Release -> scrollbarHeld = false
+                            }
                         }
                     }
                 },
@@ -2998,6 +3083,7 @@ internal fun Messages(
                 Tooltip(if (isDesktop && !newBelow) jumpLabel else "") { UnstyledButton(
                     onClick = {
                         readerNavigated = true
+                        moved(back = false)
                         scope.launch {
                             if (reduceMotion) {
                                 val last = listState.layoutInfo.totalItemsCount - 1
@@ -3058,8 +3144,8 @@ internal class ComposerFold {
     /** The conversation while it's on screen; none (an empty chat) leaves the composer open. */
     var list: LazyListState? by mutableStateOf(null)
 
-    /** Explicit navigation takes precedence over a delayed initial unread jump. */
-    var onNavigate: () -> Unit = {}
+    /** Explicit navigation takes precedence over a delayed initial unread jump. Told whether it goes back up the chat. */
+    var onNavigate: (back: Boolean) -> Unit = {}
 
     /** The list is following the end; a reply growing there never folds the composer between two frames. */
     var following: Boolean by mutableStateOf(true)
@@ -3134,6 +3220,17 @@ internal fun followStep(pinned: Boolean, hiddenBelow: Int, readerScrolling: Bool
     }
     pinned && hiddenBelow > 0 -> FollowStep.ScrollToEnd
     else -> FollowStep.None
+}
+
+/** Returns once what is composed now is laid out: the next frame can be the one that does it, so the one after. */
+private suspend fun awaitLayout() = repeat(2) { withFrameNanos { } }
+
+/** Where the list stands, to tell which way it went. */
+private fun LazyListState.position() = ListPosition(firstVisibleItemIndex, firstVisibleItemScrollOffset, layoutInfo.totalItemsCount)
+
+/** The first message on screen, how far it's scrolled past, and how many the list has; a smaller one is further up. */
+private data class ListPosition(val index: Int, val offset: Int, val count: Int) : Comparable<ListPosition> {
+    override fun compareTo(other: ListPosition) = compareValuesBy(this, other, ListPosition::index, ListPosition::offset)
 }
 
 /** Glides to the end of the conversation, then settles exactly there in case the reply grew on the way. */
@@ -3798,12 +3895,21 @@ private fun lateParagraph(text: String, streaming: Boolean, onFrame: () -> Unit)
     return ReplyGrowth(row, paragraph, followingMedia)
 }
 
+/** The [revealProgress] under way in the chat, whose rows aren't at their full height yet. */
+private val LocalRunningReveals = staticCompositionLocalOf<MutableSet<Any>> { mutableSetOf() }
+
 @Composable
 internal fun revealProgress(onFrame: (Float) -> Unit): State<Float>? {
     val progress = remember { Animatable(0f) }
     val anchor by rememberUpdatedState(onFrame)
+    val running = LocalRunningReveals.current
+    DisposableEffect(progress) {
+        running += progress
+        onDispose { running -= progress }
+    }
     LaunchedEffect(progress) {
         progress.animateTo(1f, tween(440)) { anchor(value) }
+        running -= progress
     }
     val finished by remember { derivedStateOf { progress.value == 1f } }
     return if (finished) null else progress.asState()
@@ -3935,6 +4041,8 @@ internal fun AssistantReply(
     onRegenerate: (() -> Unit)?,
     /** The newest reply, which comments call "your last reply". */
     last: Boolean,
+    /** Its turn began before the loaded messages, so its tools are only some of those it ran. */
+    partial: Boolean = false,
     /** The chat's generated pictures' paths that can't be loaded, taken out wherever they're repeated. */
     unservable: List<GeneratedImage> = emptyList(),
     /** This reply is being read aloud: Stop shows in place of Read aloud. */
@@ -4045,10 +4153,10 @@ internal fun AssistantReply(
         }
         // While the turn runs its finished steps are listed as they land; once it ends they fold into the timeline.
         if (showTools) {
-            if (message.streaming) LiveSteps(listedTools, message.key)
+            if (message.streaming) LiveSteps(listedTools, message.key, partial)
             else Tools(
                 listedTools, message.key, silent = message.silentBackground, routine = routine, expansion = toolsExpanded,
-                reasoning = message.reasoning.takeIf { routine != null && showReasoning },
+                reasoning = message.reasoning.takeIf { routine != null && showReasoning }, partial = partial,
             )
         }
         LocalResultSession.current?.let { session ->
@@ -4349,37 +4457,15 @@ internal fun unreadLineKey(messages: List<ChatMessage>, unreadFrom: String?, rea
     return firstUnreadKey(messages, readUpTo)
 }
 
-/** What to do next about the "New messages" line, given what is loaded so far. */
-internal sealed interface UnreadLineStep {
-    /** Every loaded message is new and there's more history: fetch an older page first. */
-    data object LoadOlder : UnreadLineStep
-
-    /** No line: nothing is new, or the first new message is beyond the pages worth fetching. */
-    data object None : UnreadLineStep
-
-    /** The line goes above the message [key]. */
-    data class Above(val key: String) : UnreadLineStep
-}
-
 /**
- * Where the line goes once [pagesLoaded] older pages have been fetched. Past [UNREAD_PAGE_LIMIT] pages with
- * everything still new, the first new message is further back still, so a line above the oldest loaded one
- * would be in the wrong place (loading more would show new messages above it). Then there's no line at all
- * and the chat opens at the bottom, as it did before the line existed.
+ * The message the "New messages" line goes above as the chat opens; null for no line. With [moreBefore], the
+ * conversation goes back further than [messages]: if all of those are new, the first new message may be further back
+ * still, so a line above the oldest of them would be in the wrong place.
  */
-internal fun unreadLineStep(messages: List<ChatMessage>, readUpTo: Double, olderMessages: Boolean, pagesLoaded: Int): UnreadLineStep {
-    if (needsOlderForUnread(messages, readUpTo, olderMessages)) {
-        return if (pagesLoaded < UNREAD_PAGE_LIMIT) UnreadLineStep.LoadOlder else UnreadLineStep.None
-    }
-    return firstUnreadKey(messages, readUpTo)?.let(UnreadLineStep::Above) ?: UnreadLineStep.None
+internal fun openingUnreadKey(messages: List<ChatMessage>, readUpTo: Double, moreBefore: Boolean): String? {
+    val allNew = messages.firstNotNullOfOrNull { it.sentAt }?.let { it > readUpTo } != false
+    return if (moreBefore && allNew) null else firstUnreadKey(messages, readUpTo)
 }
-
-/**
- * Whether the line can't be placed yet: every loaded message is new and the conversation goes back further,
- * so the first new message may be on an older page.
- */
-internal fun needsOlderForUnread(messages: List<ChatMessage>, readUpTo: Double, olderMessages: Boolean): Boolean =
-    olderMessages && messages.firstNotNullOfOrNull { it.sentAt }?.let { it > readUpTo } != false
 
 /**
  * When a prompt, a reply or another bot's message happened (epoch seconds); null for other rows and for a
@@ -4406,9 +4492,6 @@ private fun ChatMessage.isNewerThan(readUpTo: Double): Boolean = when (this) {
 
 /** Same slack as the sidebar's unread dot: the gateway and the phone round times differently. */
 private const val UNREAD_SLACK_SECONDS = 1.0
-
-/** How many older pages are fetched at most to find where the new messages start. */
-internal const val UNREAD_PAGE_LIMIT = 5
 
 /** A slash command and what it printed: a quiet outlined card in the terminal face, local to this device. */
 @Composable

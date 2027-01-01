@@ -169,7 +169,7 @@ class ChatScrollRestorationTest {
         val prompt = ChatMessage.User("later", "What happened next?")
         val after = if (last) emptyList() else listOf(prompt) + if (history) longMessages().takeLast(20) else emptyList()
         val messages = longMessages().take(40) + reply + after
-        if (history) saved = TranscriptViewport("test-chat", "m39", 0, false, null, false, true, true, true, null, 0)
+        if (history) saved = TranscriptViewport("test-chat", "m39", 0, false, null, false, true, true, true, true, null)
         val state = mutableStateOf(ChatState(messages = messages, historyLoaded = true))
         val restoration = StateRestorationTester(composeRule)
         showRestorableChat(restoration, null, state, actions)
@@ -274,7 +274,7 @@ class ChatScrollRestorationTest {
         }
         val state = mutableStateOf(ChatState(messages = before + reply + after, historyLoaded = true))
         if (history) {
-            saved = TranscriptViewport("test-chat", "m39", 0, false, null, false, true, true, true, null, 0)
+            saved = TranscriptViewport("test-chat", "m39", 0, false, null, false, true, true, true, true, null)
         }
         showRestorableChat(StateRestorationTester(composeRule), null, state)
         fun top(text: String) = composeRule.onNode(hasText(text, substring = true)).fetchSemanticsNode().positionInRoot.y

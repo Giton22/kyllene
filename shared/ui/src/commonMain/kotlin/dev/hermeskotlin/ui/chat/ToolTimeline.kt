@@ -68,6 +68,7 @@ import com.composables.icons.lucide.X
 import com.composeunstyled.Text
 import com.composeunstyled.UnstyledIcon
 import com.composeunstyled.theme.Theme
+import dev.hermeskotlin.core.chat.ChatState
 import dev.hermeskotlin.core.chat.ToolActivity
 import dev.hermeskotlin.core.chat.TranscriptEvent
 import dev.hermeskotlin.designsystem.*
@@ -96,6 +97,8 @@ internal val LocalOpenToolDetails = staticCompositionLocalOf<((String, String) -
 internal fun Tools(
     tools: List<ToolActivity>, messageKey: String, inlineDetails: Boolean = false, silent: Boolean = false,
     routine: TranscriptEvent.Routine? = null, reasoning: String? = null,
+    /** The turn ran more than [tools]: its start isn't loaded ([ChatState.partialReplyKey]). */
+    partial: Boolean = false,
     expansion: MutableState<Boolean> = rememberSaveable(messageKey) { mutableStateOf(false) },
 ) {
     var expanded by expansion
@@ -132,13 +135,15 @@ internal fun Tools(
                 when {
                     name != null -> pluralStringResource(Res.plurals.chat_silent_routine_tools, tools.size, name, tools.size)
                     silent -> pluralStringResource(Res.plurals.chat_silent_tools, tools.size, tools.size)
+                    partial -> stringResource(Res.string.chat_tools_ran_partial, tools.size)
                     else -> pluralStringResource(Res.plurals.chat_tools_ran, tools.size, tools.size)
                 },
                 modifier = Modifier.weight(1f, fill = false),
                 style = Theme[typography][caption],
                 color = Theme[colors][textSecondary],
             )
-            if (!silent) total?.let {
+            // The time of some of the calls would read as the time of all of them.
+            if (!silent && !partial) total?.let {
                 Text("· " + formatDuration(it), style = Theme[typography][caption], color = Theme[colors][textTertiary])
             }
             UnstyledIcon(
@@ -229,9 +234,9 @@ internal fun SubagentActivityTimeline(activity: List<String>) {
     }
 }
 
-/** Keep the latest calls visible while the reply is streaming. */
+/** Keep the latest calls visible while the reply is streaming. [partial] as for [Tools]. */
 @Composable
-internal fun LiveSteps(tools: List<ToolActivity>, messageKey: String) {
+internal fun LiveSteps(tools: List<ToolActivity>, messageKey: String, partial: Boolean = false) {
     if (tools.isEmpty()) return
 
     val earlier = (tools.size - LIVE_TOOL_LIMIT).coerceAtLeast(0)
@@ -244,7 +249,8 @@ internal fun LiveSteps(tools: List<ToolActivity>, messageKey: String) {
     Column {
         if (earlier > 0) {
             Text(
-                pluralStringResource(Res.plurals.chat_earlier_steps, earlier, earlier),
+                if (partial) stringResource(Res.string.chat_earlier_steps_partial, earlier)
+                else pluralStringResource(Res.plurals.chat_earlier_steps, earlier, earlier),
                 style = Theme[typography][caption],
                 color = Theme[colors][textMuted],
                 modifier = Modifier.padding(start = 26.dp, bottom = 4.dp),

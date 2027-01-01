@@ -221,11 +221,12 @@ internal data class TranscriptViewport(
     /** The read position and saved copy the opening below was worked out for; it holds for those only. */
     val readUpTo: Double?,
     val savedCopy: Boolean,
+    /** Whether the opening page needed one more to fill the screen has been settled. */
+    val fillDecided: Boolean,
     val readerNavigated: Boolean,
     val unreadSettled: Boolean,
     val positioned: Boolean,
     val unreadFrom: String?,
-    val unreadPagesLoaded: Int,
     val previews: MutableMap<String, ReplyPreviews> = mutableMapOf(),
     val visit: Any? = readUpTo,
 )

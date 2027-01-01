@@ -2658,17 +2658,20 @@ class ChatSessionTest {
         chat.state.first { it.runtimeSessionId == "rt1" && it.historyLoaded }
         // Transcript grows by 100 rows before loading the older page: offset=51, limit=60 returns 890..949 including 920.
         total = 1000
+        // All 60 are >= oldestId (850), so olderSkew advances past them. That page adds no message, so the same ask
+        // reads on and reaches earlier prompt 835.
+        val offsets = mutableListOf<String?>()
+        val answer = gateway.http
+        gateway.http = { request ->
+            offsets += request.url.parameters["offset"]
+            answer(request)
+        }
         chat.loadOlder()
         runCurrent()
-        val afterFirst = chat.state.value.messages.filterIsInstance<ChatMessage.User>().mapNotNull { it.rowId }
-        assertEquals(listOf(850L), afterFirst)
-        assertFalse(920L in afterFirst)
-        // olderSkew advanced past all 60 rows >= oldestId (850), so the next page reaches earlier prompt 835.
-        chat.loadOlder()
-        runCurrent()
-        val afterSecond = chat.state.value.messages.filterIsInstance<ChatMessage.User>().mapNotNull { it.rowId }
-        assertEquals(listOf(835L, 850L), afterSecond)
-        assertFalse(920L in afterSecond)
+        assertEquals(listOf<String?>("51", "111"), offsets)
+        val prompts = chat.state.value.messages.filterIsInstance<ChatMessage.User>().mapNotNull { it.rowId }
+        assertEquals(listOf(835L, 850L), prompts)
+        assertFalse(920L in prompts)
     }
 
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)

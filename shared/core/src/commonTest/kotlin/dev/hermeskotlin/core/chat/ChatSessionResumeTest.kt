@@ -27,6 +27,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Clock
 import kotlin.time.Instant
@@ -1120,6 +1121,43 @@ class ChatSessionResumeTest {
         assertEquals(readsSoFar, reads.size)
     }
 
+    /** Background turns the bot kept silent about, two rows each, from row [first] on. */
+    private fun silentTurns(first: Int, count: Int) = (0 until count).flatMap {
+        val id = first + it * 2
+        listOf(
+            """{"id":$id,"role":"user","content":"[IMPORTANT: Background process p$id heartbeat]","display_kind":"internal_notification"}""",
+            """{"id":${id + 1},"role":"assistant","content":"NO_REPLY"}""",
+        )
+    }
+
+    @Test
+    fun olderPagesThatComeToNoMessageAreReadPast() = runTest {
+        val (chat, _) = longChat(backgroundScope, 200, rowsUpTo(10) + silentTurns(first = 11, count = 90) + rowsUpTo(200).takeLast(10))
+        assertEquals((191..200).map { "row-$it" }, chat.state.value.keys())
+        assertTrue(chat.state.value.olderMessages)
+
+        chat.loadOlder()
+
+        assertEquals(((1..10) + (191..200)).map { "row-$it" }, chat.state.value.keys())
+        // The hidden rows before a page's first prompt come with the page before it.
+        assertEquals(listOf("60/0", "60/10", "500/70"), reads)
+        assertFalse(chat.state.value.olderMessages)
+        assertFalse(chat.state.value.loadingOlder)
+    }
+
+    @Test
+    fun aLongSilentStretchTakesAnotherAskAfterTheReadLimit() = runTest {
+        val (chat, _) = longChat(backgroundScope, 6010, silentTurns(first = 1, count = 3000) + rowsUpTo(6010).takeLast(10))
+
+        chat.loadOlder()
+        assertEquals(9, reads.size)
+        assertTrue(chat.state.value.olderMessages)
+        assertFalse(chat.state.value.loadingOlder)
+
+        chat.loadOlder()
+        assertFalse(chat.state.value.olderMessages)
+    }
+
     @Test
     fun anOlderPageStartsAtAPromptSoNoTurnIsCutInTwo() = runTest {
         // An even count: the newest page (rows 92-151) opens on a reply, so it starts at 93 instead.
@@ -1151,6 +1189,37 @@ class ChatSessionResumeTest {
         assertEquals(listOf("row-1", "row-2") + (81..90).map { "row-$it" }, state.keys())
         // Every step of the long turn, none skipped past.
         assertEquals((2..80).joinToString("\n\n") { "a$it" }, (state.messages[1] as ChatMessage.Assistant).text)
+    }
+
+    @Test
+    fun aReplyIsPartialUntilTheStartOfItsTurnIsLoaded() = runTest {
+        // One turn of 119 steps after its prompt: two pages.
+        val (chat, _) = longChat(backgroundScope, 120, (1..120).map { id ->
+            """{"id":$id,"role":"${if (id == 1) "user" else "assistant"}","content":"m$id"}"""
+        })
+        assertEquals("row-61", chat.state.value.partialReplyKey)
+
+        chat.loadOlder()
+
+        assertEquals(listOf("row-1", "row-2"), chat.state.value.keys())
+        assertNull(chat.state.value.partialReplyKey)
+    }
+
+    @Test
+    fun aReplyWhosePromptIsLoadedIsNotPartial() = runTest {
+        val (chat, _) = longChat(backgroundScope, 150)
+
+        assertTrue(chat.state.value.olderMessages)
+        assertNull(chat.state.value.partialReplyKey)
+    }
+
+    @Test
+    fun aChatThatBeginsWithAReplyIsPartialOnlyInASavedCopy() {
+        val reply = ChatState(messages = listOf(ChatMessage.Assistant("row-1", text = "Hi")))
+
+        assertNull(reply.partialReplyKey)
+        // The copy doesn't say whether the chat goes back further.
+        assertEquals("row-1", reply.copy(savedCopyAt = 1).partialReplyKey)
     }
 
     @Test

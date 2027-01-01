@@ -2,9 +2,15 @@ package dev.hermeskotlin.ui.chat
 
 import android.content.ComponentName
 import androidx.activity.ComponentActivity
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasScrollToIndexAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeDown
 import androidx.lifecycle.ViewModelStore
 import com.composeunstyled.theme.ColorScheme
 import dev.hermeskotlin.core.auth.AuthApi
@@ -22,6 +28,7 @@ import dev.hermeskotlin.core.gateway.SavedGateway
 import dev.hermeskotlin.core.journey.JourneyApi
 import dev.hermeskotlin.core.media.MediaApi
 import dev.hermeskotlin.core.models.ModelsApi
+import dev.hermeskotlin.core.network.HermesJson
 import dev.hermeskotlin.core.network.createHttpClient
 import dev.hermeskotlin.core.pet.PetApi
 import dev.hermeskotlin.core.profiles.ProfilesApi
@@ -73,9 +80,10 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows
 import org.robolectric.annotation.Config
 import kotlin.coroutines.EmptyCoroutineContext
+import kotlin.test.assertEquals
 import kotlin.test.assertNull
 
-/** A chat opens on the copy saved on the device while the gateway is still asked for the transcript and the read position. */
+/** What a chat shows and asks the gateway for as it opens. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "w360dp-h800dp-xxhdpi")
 class ChatOpeningTest {
@@ -118,8 +126,110 @@ class ChatOpeningTest {
         composeRule.onNodeWithText("Saved reply").assertDoesNotExist()
     }
 
+    /** A turn of [size] stored rows from row [first] on: its prompt, calls with their results, and [answer]. */
+    private fun turn(number: Int, first: Int, size: Int = 30, answer: String = "Answer $number"): List<String> {
+        val last = first + size - 1
+        return listOf("""{"id":$first,"role":"user","content":"Question $number","timestamp":$first}""") +
+            (first + 1 until last step 2).flatMap { id ->
+                listOf(
+                    """{"id":$id,"role":"assistant","content":"","timestamp":$id,"tool_calls":[{"id":"c$id","function":{"name":"terminal","arguments":"{}"}}]}""",
+                    """{"id":${id + 1},"role":"tool","content":"ok","timestamp":$id,"tool_call_id":"c$id","tool_name":"terminal"}""",
+                )
+            } + """{"id":$last,"role":"assistant","content":"$answer","timestamp":$last}"""
+    }
+
+    /** Six turns, nearly all of them tool calls and results, so a page of sixty rows shows few messages. */
+    private fun toolHeavyRows(): List<String> = (0 until 6).flatMap { turn(it + 1, first = it * 30 + 1) }
+
+    @Test
+    fun openingAToolHeavyChatLoadsOnePageAndOneToFillTheScreen() {
+        val offsets = mutableListOf<Int>()
+        openChat(CompletableDeferred(Unit), toolHeavyRows(), onPage = { offsets += it })
+
+        composeRule.waitUntil(5_000) { composeRule.onAllNodesWithText("Answer 6").fetchSemanticsNodes().isNotEmpty() }
+        composeRule.waitForIdle()
+
+        assertEquals(listOf(0, 60), offsets.toList())
+    }
+
+    @Test
+    fun aSavedTurnThatGrewPastTheScreenLoadsOnePage() {
+        val answers = CompletableDeferred<Unit>()
+        val offsets = mutableListOf<Int>()
+        // Saved with only its prompt and first call, the turn has gone on to a long answer, in the same two bubbles.
+        val turn = turn(5, first = 121, size = 60, answer = "Line of the answer.  \\n".repeat(80) + "Done")
+        val saved = turn.take(3).map { HermesJson.decodeFromString<SessionMessage>(it) }
+        openChat(answers, toolHeavyRows().take(120) + turn, saved, onPage = { offsets += it })
+        composeRule.waitUntil(5_000) { composeRule.onAllNodesWithText("Question 5").fetchSemanticsNodes().isNotEmpty() }
+        composeRule.waitForIdle()
+
+        composeRule.runOnIdle { answers.complete(Unit) }
+        composeRule.waitUntil(5_000) { composeRule.onAllNodesWithText("Done", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        composeRule.waitForIdle()
+        assertEquals(listOf(0), offsets.toList())
+    }
+
+    @Test
+    fun aTurnLongerThanWhatIsLoadedSaysItRanMoreToolsUntilItsStartIsLoaded() {
+        val answers = CompletableDeferred<Unit>()
+        val offsets = mutableListOf<Int>()
+        // 300 calls. The saved copy holds the newest page of them.
+        val rows = turn(1, first = 1, size = 602)
+        openChat(answers, rows, rows.takeLast(60).map { HermesJson.decodeFromString<SessionMessage>(it) }, onPage = { offsets += it })
+        fun ran() = composeRule.onAllNodes(hasText("Ran ", substring = true)).fetchSemanticsNodes().singleOrNull()
+            ?.config?.get(SemanticsProperties.Text)?.first()?.text
+        composeRule.waitUntil(5_000) { ran() == "Ran 29+ tools" }
+
+        composeRule.runOnIdle { answers.complete(Unit) }
+        composeRule.waitUntil(5_000) { ran() == "Ran 59+ tools" }
+        composeRule.waitForIdle()
+        assertEquals(listOf(0, 60), offsets.toList())
+
+        // An answer this quick can land during the swipe that asked for it, which then asks for another page.
+        val shown = mutableListOf(ran())
+        while (shown.last()!!.endsWith("+ tools")) {
+            composeRule.onNode(hasScrollToIndexAction()).performTouchInput { swipeDown() }
+            composeRule.waitUntil(5_000) { ran().let { it != null && it != shown.last() } }
+            shown += ran()
+        }
+        assertEquals("Ran 300 tools", shown.last())
+        composeRule.onNodeWithText("Question 1").assertExists()
+    }
+
+    /** A background turn the bot kept silent about, in rows [first] and the next. */
+    private fun silentTurn(first: Int) = listOf(
+        """{"id":$first,"role":"user","content":"A job ended","display_kind":"hidden","display_metadata":{"submission_id":"job-$first"},"timestamp":$first}""",
+        """{"id":${first + 1},"role":"assistant","content":"NO_REPLY","timestamp":$first}""",
+    )
+
+    @Test
+    fun aChatThatEndsInSilentTurnsOpensOnTheMessagesBeforeThem() {
+        val offsets = mutableListOf<Int>()
+        // More of them than a page holds.
+        val rows = turn(1, first = 1, size = 60) + (0 until 35).flatMap { silentTurn(first = 61 + it * 2) }
+        openChat(CompletableDeferred(Unit), rows, onPage = { offsets += it })
+
+        composeRule.waitUntil(5_000) { composeRule.onAllNodesWithText("Answer 1").fetchSemanticsNodes().isNotEmpty() }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("Answer 1").assertIsDisplayed()
+        // The read past them already brings the whole chat, so filling the screen takes no other.
+        assertEquals(listOf(0, 60), offsets.toList())
+    }
+
     /** Opens a stored chat that has a saved copy, on a gateway that answers for it only after [answers]. */
-    private fun openChat(answers: CompletableDeferred<Unit>) {
+    private fun openChat(
+        answers: CompletableDeferred<Unit>,
+        rows: List<String> = listOf(
+            """{"id":1,"role":"user","content":"Say hi","timestamp":10}""",
+            """{"id":2,"role":"assistant","content":"Reply from the gateway","timestamp":20}""",
+        ),
+        saved: List<SessionMessage> = listOf(
+            SessionMessage(id = 1, role = "user", content = JsonPrimitive("Say hi"), timestamp = 10.0),
+            SessionMessage(id = 2, role = "assistant", content = JsonPrimitive("Saved reply"), timestamp = 20.0),
+        ),
+        onPage: (offset: Int) -> Unit = {},
+    ) {
         val store = InMemoryKeyValueStore()
         val cookies = PersistentCookiesStorage(store)
         val client = createHttpClient(MockEngine { request ->
@@ -128,23 +238,20 @@ class ChatOpeningTest {
             val body = when (path) {
                 "/api/auth/ws-ticket" -> """{"ticket":"fixture","ttl_seconds":30}"""
                 "/api/sessions/stored" -> """{"id":"stored","last_read_at":100}"""
-                "/api/sessions/stored/messages" -> """{"session_id":"stored","messages":[
-                    {"id":1,"role":"user","content":"Say hi","timestamp":10},
-                    {"id":2,"role":"assistant","content":"Reply from the gateway","timestamp":20}]}"""
+                "/api/sessions/stored/messages" -> {
+                    val offset = request.url.parameters["offset"]?.toInt() ?: 0
+                    onPage(offset)
+                    // The newest rows first, counted back from the end.
+                    val page = rows.dropLast(offset).takeLast(request.url.parameters["limit"]!!.toInt())
+                    """{"session_id":"stored","messages":[${page.joinToString(",")}]}"""
+                }
                 else -> "{}"
             }
             respond(body, headers = headersOf(HttpHeaders.ContentType, "application/json"))
         }, cookies)
         val cache = OfflineCache(InMemoryOfflineDao(), PlainSealer, EmptyCoroutineContext) { 1_000L }
         runBlocking {
-            cache.saveTranscript(
-                gateway.gatewayUrl, null, "stored",
-                listOf(
-                    SessionMessage(id = 1, role = "user", content = JsonPrimitive("Say hi"), timestamp = 10.0),
-                    SessionMessage(id = 2, role = "assistant", content = JsonPrimitive("Saved reply"), timestamp = 20.0),
-                ),
-                "stored",
-            )
+            cache.saveTranscript(gateway.gatewayUrl, null, "stored", saved, "stored")
         }
         val connection = GatewayConnection(AuthApi(client, cookies), { _, _ -> FixtureSocket() }, scope)
         val sessions = SessionsApi(client)

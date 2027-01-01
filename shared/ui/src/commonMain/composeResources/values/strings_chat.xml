@@ -671,10 +671,13 @@
         <item quantity="one">Ran %1$d tool</item>
         <item quantity="other">Ran %1$d tools</item>
     </plurals>
+    <!-- The start of the turn isn't loaded yet: it ran at least this many. -->
+    <string name="chat_tools_ran_partial">Ran %1$d+ tools</string>
     <plurals name="chat_earlier_steps">
         <item quantity="one">%1$d earlier step</item>
         <item quantity="other">%1$d earlier steps</item>
     </plurals>
+    <string name="chat_earlier_steps_partial">%1$d+ earlier steps</string>
 
     <!-- The composer -->
     <string name="chat_composer_reconnecting">Reconnecting to Hermes…</string>
