@@ -288,6 +288,18 @@ class BotsViewModel(
         super.onCleared()
     }
 
+    /** A confirmed badge read, in the bot's own profile and only for the same transcript. */
+    fun chatMarkedRead(url: GatewayUrl, name: String, id: String, activityAt: Double?) {
+        fun current() = _state.value.all.firstOrNull {
+            it.name == name && it.canonicalSession?.openId == id && it.canonicalSession?.lastActive == activityAt
+        }?.takeIf { gateway.value == url }
+        val chat = current()?.chatSummary() ?: return
+        viewModelScope.launch {
+            seenStore.markSeen(url, chat, name)
+            if (current() != null) _state.update { it.copy(unread = it.unread - name) }
+        }
+    }
+
     internal suspend fun sessionPage(url: GatewayUrl, bot: Bot, offset: Int) =
         sessions.list(url, offset = offset, filter = SessionListFilter.BotSessions, profile = bot.name)
 

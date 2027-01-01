@@ -395,6 +395,23 @@ class BotsViewModelTakenTest {
         }
     }
 
+    @Test
+    fun aConfirmedBotReadOnlyClearsTheMatchingReply() = runTest(dispatcher, timeout = 10.seconds) {
+        val socket = RaceGateway(CoroutineScope(dispatcher), authority = false, fixedRoster = historyRoster())
+        val vm = viewModel(socket) { _, _ -> historyPage("""{"role":"assistant","content":"Done.","timestamp":1100}""") }
+        vm.bind(gateway.gatewayUrl)
+        vm.refresh()
+        vm.state.first { "work" in it.unread }
+        vm.chatMarkedRead(gateway.gatewayUrl, "work", "chat", 1050.0)
+        runCurrent()
+        assertTrue("work" in vm.state.value.unread)
+        vm.chatMarkedRead(gateway.gatewayUrl, "work", "chat", 1100.0)
+        vm.state.first { "work" !in it.unread }
+        vm.refresh()
+        runCurrent()
+        assertTrue(vm.state.value.unread.isEmpty())
+    }
+
     private fun historyRoster(activity: Int = 1100, nextActivity: Int? = null): String {
         val next = nextActivity?.let {
             """,{"name":"after","canonical_session":{"id":"chat-after","last_active":$it,"message_count":1}}"""

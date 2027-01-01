@@ -96,36 +96,52 @@ import org.jetbrains.compose.resources.stringResource
 
 /**
  * The top bar's Sessions button, with a dot when another chat needs the user: the accent for a reply, the
- * warning colour when one waits on an approval or answer. A long press goes to the next chat needing the user.
+ * warning colour when one waits on an approval or answer. A long press marks all unread chats read after confirmation;
+ * when there are no unread replies, it goes to the next chat needing the user.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-internal fun SessionsButton(badge: SessionsBadge, onClick: () -> Unit, onNext: (() -> Unit)?) = Tooltip(
+internal fun SessionsButton(
+    badge: SessionsBadge,
+    onClick: () -> Unit,
+    onNext: (() -> Unit)?,
+    onMarkAllRead: (() -> Unit)?,
+) = Tooltip(
     // A desktop's way to the long press is a right-click, which the tooltip names.
     when {
         !isDesktop -> badge.description
+        onMarkAllRead != null -> stringResource(
+            Res.string.chat_sessions_tooltip_mark_all_read,
+            badge.description,
+            keysLabel("Ctrl+B"),
+        )
         onNext != null && !badge.none -> stringResource(Res.string.chat_sessions_tooltip_next, badge.description, keysLabel("Ctrl+B"))
         else -> stringResource(Res.string.chat_sessions_tooltip, badge.description, keysLabel("Ctrl+B"))
     },
 ) {
     val haptics = LocalHapticFeedback.current
     val spoken = badge.description
+    val longPressAction = onMarkAllRead ?: onNext
     Box(
         Modifier
             .size(if (isDesktop) 32.dp else MinTouchTarget)
             .handCursor()
-            .then(if (isDesktop && onNext != null) Modifier.onSecondaryPress { onNext() } else Modifier)
+            .then(if (isDesktop) Modifier.onSecondaryPress { longPressAction?.invoke() } else Modifier)
             .clip(RoundedCornerShape(Theme[radii][radiusSmall]))
             .combinedClickable(
                 onClick = onClick,
-                onLongClick = onNext?.let { next ->
+                onLongClick = longPressAction?.let { action ->
                     {
                         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                        next()
+                        action()
                     }
                 },
                 onClickLabel = stringResource(Res.string.chat_sessions_open),
-                onLongClickLabel = if (onNext != null) stringResource(Res.string.chat_sessions_next) else null,
+                onLongClickLabel = when {
+                    onMarkAllRead != null -> stringResource(Res.string.chat_sessions_mark_all_read_action)
+                    onNext != null -> stringResource(Res.string.chat_sessions_next)
+                    else -> null
+                },
                 role = Role.Button,
                 interactionSource = null,
                 indication = rememberHoverIndication(Theme[colors][textColor]),

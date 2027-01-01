@@ -456,6 +456,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.yield
 import org.koin.compose.viewmodel.koinViewModel
+import dev.hermeskotlin.ui.sessions.MarkAllReadDialog
 import dev.hermeskotlin.ui.sessions.OtherChatEvent
 import dev.hermeskotlin.ui.sessions.SessionsBadge
 import dev.hermeskotlin.ui.sessions.RowContextMenu
@@ -489,6 +490,8 @@ fun ChatScreen(
     onDismissOtherChat: (OtherChatEvent) -> Unit = {},
     /** Goes to the next chat needing the user; false when none does. Null offers no Next. */
     onNextChat: (() -> Boolean)? = null,
+    /** Captures the replies covered by the Sessions button's confirmation. */
+    prepareMarkAllRead: (suspend () -> (() -> Unit)?)? = null,
     /** The projects, profiles and gateways an empty new chat can start in instead, from its greeting. */
     greetingPlaces: GreetingPlaces? = null,
     filesOpen: Boolean = false,
@@ -530,6 +533,7 @@ fun ChatScreen(
     val hasControl = state.control != null
     LaunchedEffect(hasControl) { if (!hasControl) controlOpen = false }
     val conversationKey = Triple(target.gateway.gatewayUrl, target.profile, target.storedSessionId)
+    var confirmRead by remember(conversationKey, target.nonce, prepareMarkAllRead != null) { mutableStateOf<(() -> Unit)?>(null) }
     var replyThread by rememberSaveable(conversationKey.toString()) { mutableStateOf<Long?>(null) }
     var threadList by rememberSaveable(conversationKey.toString()) { mutableStateOf(false) }
     val closeThreads = {
@@ -571,7 +575,7 @@ fun ChatScreen(
     // Over a sheet or a viewer, typing and shortcuts are the dialog's, not the chat's behind it.
     val processesShown = processesOpen && ownsTranscript
     val dialogOpen = modelsOpen || attachOpen || petsOpen || journeyOpen || usageOpen || processesShown ||
-        checkpointsOpen || controlOpen || filesSessionId != null || viewing != null || (previewing != null && !docked)
+        checkpointsOpen || controlOpen || filesSessionId != null || confirmRead != null || viewing != null || (previewing != null && !docked)
     val canThread = ownsTranscript && target.bot != null && state.replyThreads != null
     val threadRoot = replyThread.takeIf { canThread }
     LaunchedEffect(target, threadRoot, connected) {
@@ -643,6 +647,15 @@ fun ChatScreen(
     val voiceNeedsDecoder = stringResource(Res.string.chat_notice_voice_needs_ffmpeg)
     val nothingWaiting = stringResource(Res.string.chat_notice_nothing_waiting)
     val noticeScope = rememberCoroutineScope()
+    var checkingRead by remember(conversationKey, target.nonce, prepareMarkAllRead != null) { mutableStateOf(false) }
+    LaunchedEffect(checkingRead, conversationKey, target.nonce) {
+        if (!checkingRead) return@LaunchedEffect
+        confirmRead = prepareMarkAllRead?.invoke()
+        checkingRead = false
+        if (confirmRead == null) {
+            if (onNextChat == null) onOpenSidebar() else if (!onNextChat()) notice = nothingWaiting
+        }
+    }
     LaunchedEffect(notice) {
         if (notice != null) {
             delay(2_500)
@@ -877,6 +890,7 @@ fun ChatScreen(
         onOpenOtherChat = onOpenOtherChat,
         onDismissOtherChat = onDismissOtherChat,
         onNextChat = onNextChat?.let { next -> { if (!next()) notice = nothingWaiting } },
+        onRequestMarkAllRead = prepareMarkAllRead?.let { { checkingRead = true } },
         focusComposer = focusComposer,
         keysEnabled = keysEnabled && !dialogOpen && (isDesktop || threadPane == null),
         onCloseReplyThread = if (threadPane != null) ({ if (threadList && threadRoot != null) replyThread = null else closeThreads() }) else null,
@@ -910,6 +924,7 @@ fun ChatScreen(
     }
     }
 
+    MarkAllReadDialog(confirmRead) { confirmRead = null }
     AttachSheet(visible = attachOpen, onDismiss = { attachOpen = false }, picker = attachmentPicker)
     PetSheet(
         visible = petsOpen,
@@ -1113,6 +1128,7 @@ internal fun ChatView(
     onOpenOtherChat: (OtherChatEvent) -> Unit = {},
     onDismissOtherChat: (OtherChatEvent) -> Unit = {},
     onNextChat: (() -> Unit)? = null,
+    onRequestMarkAllRead: (() -> Unit)? = null,
     /** Goes up each time the composer should take the keyboard (a chat opened to type in). */
     focusComposer: Int = 0,
     /** The desktop's keys reach the chat; off while something covers it. */
@@ -1367,6 +1383,7 @@ internal fun ChatView(
                 onOpenMenu = onOpenMenu,
                 sessionsBadge = sessionsBadge,
                 onNextChat = onNextChat,
+                onMarkAllRead = onRequestMarkAllRead,
             )
             // The composer floats over the conversation, which scrolls on beneath it; its height pads the list.
             val dockHeightState = remember { mutableIntStateOf(0) }
@@ -2222,6 +2239,8 @@ internal fun TopBar(
     sessionsBadge: SessionsBadge = SessionsBadge(),
     /** A long press on Sessions: the next chat needing the user. */
     onNextChat: (() -> Unit)? = null,
+    /** A long press on Sessions: ask before marking all other unread chats read. */
+    onMarkAllRead: (() -> Unit)? = null,
     onOpenThreadList: (() -> Unit)? = null,
     unreadThreads: Boolean = false,
 ) {
@@ -2230,7 +2249,7 @@ internal fun TopBar(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        SessionsButton(sessionsBadge, onClick = onOpenSidebar, onNext = onNextChat)
+        SessionsButton(sessionsBadge, onClick = onOpenSidebar, onNext = onNextChat, onMarkAllRead = onMarkAllRead)
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 titleFace?.invoke()
