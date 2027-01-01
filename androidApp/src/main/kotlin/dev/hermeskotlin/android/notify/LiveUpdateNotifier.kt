@@ -44,7 +44,7 @@ class LiveUpdateNotifier(
                     if (link == null) flowOf(null)
                     else combine(attention.liveAttention, bots.liveUpdateAppearanceRevision) { snapshot, appearanceRevision ->
                         val (client, gateway) = link
-                        val (live, chat, runs, waits) = snapshot
+                        val (live, chat, runs, waits, openProfile) = snapshot
                         if (!live.belongsTo(client)) return@combine null
                         val state = selection.update(
                             chat?.storedSessionId, runs.filterValues { it }.keys, waits.keys,
@@ -53,7 +53,15 @@ class LiveUpdateNotifier(
                         val title = bots.botWithChat(state.chat)?.label
                             ?: chat?.takeIf { it.storedSessionId == state.chat }?.title?.takeIf { it.isNotBlank() }
                             ?: live.rows[state.chat]?.title?.takeIf { it.isNotBlank() }
-                        Update(gateway, state.chat, title, state, waits[state.chat] == Waiting.Approval, appearanceRevision)
+                        val liveRow = live.rows[state.chat]
+                        val openMatches = chat?.storedSessionId == state.chat
+                        val profile = when {
+                            openMatches -> openProfile
+                            liveRow != null -> liveRow.profile
+                            else -> null
+                        }
+                        val profileKnown = openMatches || (liveRow != null && (client.sessionAuthority || liveRow.profile != null))
+                        Update(gateway, state.chat, title, state, waits[state.chat] == Waiting.Approval, appearanceRevision, profile, profileKnown)
                             .also { lastActive = it }
                     }.onStart { emit(null) }
                 }
@@ -67,7 +75,16 @@ class LiveUpdateNotifier(
                         LiveAction.End -> notifications.endLiveUpdate()
                         LiveAction.Hide -> notifications.hideLiveUpdate()
                         LiveAction.Post -> update?.let {
-                            notifications.postLiveUpdate(it.state, it.chat, it.title, it.approval, bots)
+                            notifications.postLiveUpdate(
+                                it.state,
+                                it.chat,
+                                it.title,
+                                it.approval,
+                                bots,
+                                gatewayUrl = it.gateway,
+                                profile = it.profile,
+                                profileKnown = it.profileKnown,
+                            )
                         }
                     }
                 }
@@ -81,5 +98,7 @@ class LiveUpdateNotifier(
         val state: LiveUpdateState?,
         val approval: Boolean,
         val appearanceRevision: Long,
+        val profile: String?,
+        val profileKnown: Boolean,
     )
 }

@@ -260,7 +260,7 @@ class BotNotifier(
             if (open != null && (open == chat.id || open == chat.openId)) continue
             val storedId = chat.openId ?: continue
             val text = botsLastWords(bot, storedId) ?: continue
-            notifications.postBotMessage(bot, pictures[bot.name], storedId, text)
+            notifications.postBotMessage(bot, pictures[bot.name], storedId, text, gatewayUrl = connected.gateway.value)
         }
     }
 

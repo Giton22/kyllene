@@ -22,6 +22,12 @@ data class ChatLink(
     val chooseTarget: Boolean = false,
     /** Optional notification ownership, checked again after deferred UI/storage work. */
     val current: () -> Boolean = { true },
+    /** The gateway URL the notification or link came from, when known. */
+    val gatewayUrl: String? = null,
+    /** The profile the chat belongs to (null is the launch profile when [profileKnown] is true). */
+    val profile: String? = null,
+    /** True when [profile] was explicitly identified (even if null for the launch profile). */
+    val profileKnown: Boolean = false,
 )
 
 /**
@@ -63,18 +69,42 @@ class ChatLinks {
     private val _pending = MutableStateFlow<ChatLink?>(null)
     val pending: StateFlow<ChatLink?> = _pending.asStateFlow()
 
-    fun open(storedSessionId: String, title: String?) {
-        _pending.value = ChatLink(storedSessionId, title)
+    fun open(
+        storedSessionId: String,
+        title: String?,
+        gatewayUrl: String? = null,
+        profile: String? = null,
+        profileKnown: Boolean = profile != null,
+    ) {
+        _pending.value = ChatLink(
+            storedSessionId = storedSessionId,
+            title = title,
+            gatewayUrl = gatewayUrl,
+            profile = profile,
+            profileKnown = profileKnown,
+        )
     }
 
     /** Opens [bot]'s permanent chat, known to be [storedSessionId] when given. */
-    fun openBot(bot: String, label: String?, storedSessionId: String? = null) {
-        _pending.value = ChatLink(storedSessionId, label, bot = bot)
+    fun openBot(
+        bot: String,
+        label: String?,
+        storedSessionId: String? = null,
+        gatewayUrl: String? = null,
+    ) {
+        _pending.value = ChatLink(
+            storedSessionId = storedSessionId,
+            title = label,
+            bot = bot,
+            gatewayUrl = gatewayUrl,
+            profile = bot,
+            profileKnown = true,
+        )
     }
 
     /** A push names its session explicitly: it never performs a deferred lookup for another owner. */
     fun openOwnedBot(bot: String, label: String?, storedSessionId: String, current: () -> Boolean) {
-        _pending.value = ChatLink(storedSessionId, label, bot = bot, current = current)
+        _pending.value = ChatLink(storedSessionId, label, bot = bot, current = current, profile = bot, profileKnown = true)
     }
 
     /** Opens a new chat that starts with [draft]. */

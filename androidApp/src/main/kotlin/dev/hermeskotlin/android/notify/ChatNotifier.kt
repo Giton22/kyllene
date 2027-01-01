@@ -115,11 +115,23 @@ class ChatNotifier(
                     notified.forEach(notifications::dismissRequest)
                     notified.clear()
                 } else if (!visible && prefs.notifyRequests) {
+                    val bot = state.storedSessionId?.let(bots::botWithChat)
                     for (request in state.inputRequests) {
                         if (request.id in notified) continue
                         if (notifications.isRequestActive(request.id)) {
                             notified.add(request.id)
-                        } else if (notifications.postRequest(state.storedSessionId, state.title, request, prefs.ringsForAnswers, prefs.phoneRingsTalk)) {
+                        } else if (notifications.postRequest(
+                                state.storedSessionId,
+                                bot?.label ?: state.title,
+                                request,
+                                prefs.ringsForAnswers,
+                                prefs.phoneRingsTalk,
+                                gatewayUrl = session.gateway.value,
+                                profile = session.profile,
+                                profileKnown = true,
+                                bot = bot,
+                            )
+                        ) {
                             notified.add(request.id)
                         }
                     }
@@ -142,9 +154,18 @@ class ChatNotifier(
                             // A bot's chat is the bot talking: its face and name, not "Bot Chat".
                             val bot = bots.botWithChat(storedId)
                             if (bot != null && !failed) {
-                                notifications.postBotMessage(bot, bots.picture(bot), storedId, text)
+                                notifications.postBotMessage(bot, bots.picture(bot), storedId, text, gatewayUrl = session.gateway.value)
                             } else {
-                                notifications.postReply(storedId, bot?.label ?: state.title, text, failed)
+                                notifications.postReply(
+                                    storedId,
+                                    bot?.label ?: state.title,
+                                    text,
+                                    failed,
+                                    gatewayUrl = session.gateway.value,
+                                    profile = session.profile,
+                                    profileKnown = true,
+                                    bot = bot,
+                                )
                             }
                         }
                     }

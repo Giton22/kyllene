@@ -48,7 +48,7 @@ data class WatchedChat(
     val requests: List<InputRequest> = emptyList(),
     internal val arrivals: Map<String, Long> = emptyMap(),
     val profile: String? = null,
-    internal val gateway: GatewayUrl? = null,
+    val gateway: GatewayUrl? = null,
     val launchScope: Boolean = false,
     /** What started the chat, as the active list says ([LiveSession.source]). */
     val source: String? = null,
@@ -61,7 +61,16 @@ data class WatchedChat(
 }
 
 /** A watched chat's turn ended: its reply's [text] (null: not known), or [error] when it failed. */
-data class WatchedTurnEnd(val storedId: String, val title: String, val text: String?, val outcome: TurnOutcome, val error: String?)
+data class WatchedTurnEnd(
+    val storedId: String,
+    val title: String,
+    val text: String?,
+    val outcome: TurnOutcome,
+    val error: String?,
+    val profile: String? = null,
+    val gateway: GatewayUrl? = null,
+    val launchScope: Boolean = false,
+)
 
 /**
  * Follows the chats running on the gateway that this phone doesn't have open, so their approvals,
@@ -319,8 +328,20 @@ class SessionWatcher(
         // The list showed it running, but the turn ended before the attach: its end never reaches this socket.
         // The reply's text isn't at hand, so it's told without it.
         else if (row.status.running && _chats.value[storedId]?.scheduled != true) {
-            val title = _chats.value[storedId]?.title ?: row.title
-            _turnEnds.emit(WatchedTurnEnd(storedId, title, null, TurnOutcome.Complete, null))
+            val watched = _chats.value[storedId]
+            val title = watched?.title ?: row.title
+            _turnEnds.emit(
+                WatchedTurnEnd(
+                    storedId = storedId,
+                    title = title,
+                    text = null,
+                    outcome = TurnOutcome.Complete,
+                    error = null,
+                    profile = watched?.profile ?: row.profile,
+                    gateway = watched?.gateway ?: gateway,
+                    launchScope = watched?.launchScope ?: (client.sessionAuthority && row.profile == null),
+                ),
+            )
         }
         return Attach.Done
     }
@@ -366,8 +387,19 @@ class SessionWatcher(
                 }
                 val error = payload.string("error") ?: payload.string("failure_reason")
                 if (chat.scheduled) return
-                val title = _chats.value[chat.storedId]?.title ?: chat.title
-                _turnEnds.emit(WatchedTurnEnd(chat.storedId, title, payload.string("text").orEmpty(), outcome, error))
+                val latest = _chats.value[chat.storedId] ?: chat
+                _turnEnds.emit(
+                    WatchedTurnEnd(
+                        storedId = chat.storedId,
+                        title = latest.title,
+                        text = payload.string("text").orEmpty(),
+                        outcome = outcome,
+                        error = error,
+                        profile = latest.profile,
+                        gateway = latest.gateway,
+                        launchScope = latest.launchScope,
+                    ),
+                )
             }
         }
     }

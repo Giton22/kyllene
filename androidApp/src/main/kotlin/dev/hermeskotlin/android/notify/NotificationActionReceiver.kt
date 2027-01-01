@@ -141,7 +141,17 @@ class NotificationActionReceiver : BroadcastReceiver(), KoinComponent {
         val failed = reply.outcome == TurnOutcome.Error
         val text = if (failed) reply.error ?: reply.text else reply.text
         // Notifications are posted from the main thread, as the notifiers do.
-        withContext(Dispatchers.Main) { notifications.postReply(storedId, chat.state.value.title, text, failed) }
+        withContext(Dispatchers.Main) {
+            notifications.postReply(
+                storedId,
+                chat.state.value.title,
+                text,
+                failed,
+                gatewayUrl = chat.gateway.value,
+                profile = chat.profile,
+                profileKnown = true,
+            )
+        }
     }
 
     private suspend fun answer(requestId: String, result: (InputRequest) -> kotlinx.serialization.json.JsonObject?) {

@@ -10,6 +10,7 @@ import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import dev.hermeskotlin.core.chat.Attachment
 import dev.hermeskotlin.core.chat.BackgroundProcess
 import dev.hermeskotlin.core.chat.Checkpoint
 import dev.hermeskotlin.core.chat.ChatHost
@@ -56,7 +57,9 @@ import dev.hermeskotlin.core.plugins.NextPromptApi
 import dev.hermeskotlin.core.profiles.ProfilesApi
 import dev.hermeskotlin.core.sessions.CaughtUp
 import dev.hermeskotlin.core.sessions.SeenStore
+import dev.hermeskotlin.core.sessions.SessionProfileLookup
 import dev.hermeskotlin.core.sessions.SessionsApi
+import dev.hermeskotlin.core.sessions.resolveSessionProfile
 import dev.hermeskotlin.core.settings.SettingsStore
 import dev.hermeskotlin.core.settings.AppSettings
 import dev.hermeskotlin.core.settings.RunningSend
@@ -136,6 +139,8 @@ sealed interface ChatRequest {
     data object PickModel : ChatRequest
     data object BrowseSessions : ChatRequest
     data class OpenChat(val storedSessionId: String, val title: String?) : ChatRequest
+    /** Reopens a chat in the profile that owns it after a not-found retry locates it there. */
+    data class RelocateChat(val storedSessionId: String, val title: String?, val profile: String?) : ChatRequest
     data object OpenPets : ChatRequest
     data object OpenJourney : ChatRequest
     data object OpenUsage : ChatRequest
@@ -799,7 +804,10 @@ class ChatViewModel(
         widgetSession.value = chat?.let { it to target }
     }
 
+    private var retryJob: Job? = null
+
     fun open(target: ChatTarget) {
+        retryJob?.cancel()
         // The same chat, perhaps with a new read position (reopened from a notification): the screen places the
         // "New messages" line from the target; the chat itself, its draft and any voice chat stay as they are.
         if (this.target?.sameChatIdentity() == target.sameChatIdentity()) {
@@ -1885,7 +1893,27 @@ class ChatViewModel(
     }
 
     override fun retry() {
-        session.value?.retry()
+        val chat = session.value ?: return
+        val current = target
+        val currentState = chat.state.value
+        val storedId = current?.storedSessionId
+        val notFound = currentState.historyNotFound || (currentState.attachment as? Attachment.Failed)?.notFound == true
+        if (current == null || storedId == null || !notFound) {
+            chat.retry()
+            return
+        }
+        retryJob?.cancel()
+        retryJob = viewModelScope.launch {
+            val lookup = withTimeoutOrNull(RETRY_RESOLVE_TIMEOUT_MS) {
+                resolveSessionProfile(sessions, profiles, current.gateway.gatewayUrl, storedId, preferred = current.profile)
+            }
+            if (target !== current) return@launch
+            if (lookup is SessionProfileLookup.Found && lookup.profile != current.profile) {
+                _requests.send(ChatRequest.RelocateChat(storedId, current.title, lookup.profile))
+            } else {
+                chat.retry()
+            }
+        }
     }
 
     /** Catches the chat up after the app was away; see [ChatSession.resync]. Safe while it's still attached. */
@@ -1969,6 +1997,9 @@ class ChatViewModel(
 
         /** How long the Call Hermes shortcut waits for the gateway (a cold start connects in a few seconds). */
         const val VOICE_CONNECT_WAIT_MS = 30_000L
+
+        /** How long a not-found Retry probes other profiles before falling back to an in-place retry. */
+        const val RETRY_RESOLVE_TIMEOUT_MS = 4_000L
 
         /** How long opening a chat waits for the gateway's read watermark before it uses the list's position. */
         const val READ_POSITION_WAIT_MS = 5_000L

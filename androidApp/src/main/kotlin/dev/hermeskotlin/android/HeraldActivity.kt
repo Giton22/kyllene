@@ -175,26 +175,7 @@ class HeraldActivity : FragmentActivity() {
      * names (a new chat, a stored one, a bot).
      */
     private fun openLinkedChat(intent: Intent) {
-        val bot = intent.getStringExtra(ChatNotifications.EXTRA_OPEN_BOT)
-        val room = intent.getStringExtra(ChatNotifications.EXTRA_OPEN_ROOM)
-        val sessionId = intent.getStringExtra(ChatNotifications.EXTRA_OPEN_SESSION)
-        val title = intent.getStringExtra(ChatNotifications.EXTRA_OPEN_TITLE)
-        val link = intent.data?.let { AppLink.parse(it.toString()) }
-        val inbox = intent.getStringExtra(ChatNotifications.EXTRA_OPEN_INBOX)
-        when {
-            inbox != null -> inboxLinks.open(inbox)
-            room != null -> roomLinks.open(room, title)
-            bot != null -> links.openBot(bot, title, sessionId)
-            sessionId != null -> links.open(sessionId, title)
-            link != null -> links.follow(link)
-            else -> return
-        }
-        // Handled once: a recreated activity must not jump back to it.
-        intent.removeExtra(ChatNotifications.EXTRA_OPEN_SESSION)
-        intent.removeExtra(ChatNotifications.EXTRA_OPEN_BOT)
-        intent.removeExtra(ChatNotifications.EXTRA_OPEN_ROOM)
-        intent.removeExtra(ChatNotifications.EXTRA_OPEN_INBOX)
-        intent.data = null
+        dispatchLinkedChatIntent(intent, links, roomLinks, inboxLinks)
     }
 
     /**
@@ -286,4 +267,40 @@ class HeraldActivity : FragmentActivity() {
         const val KEY_ASKED_NOTIFICATIONS = "asked_notifications"
         const val KEY_APP_LOCK = "app_lock"
     }
+}
+
+internal fun dispatchLinkedChatIntent(
+    intent: Intent,
+    links: ChatLinks,
+    roomLinks: RoomLinks,
+    inboxLinks: InboxLinks,
+): Boolean {
+    val bot = intent.getStringExtra(ChatNotifications.EXTRA_OPEN_BOT)
+    val room = intent.getStringExtra(ChatNotifications.EXTRA_OPEN_ROOM)
+    val sessionId = intent.getStringExtra(ChatNotifications.EXTRA_OPEN_SESSION)
+    val title = intent.getStringExtra(ChatNotifications.EXTRA_OPEN_TITLE)
+    val gatewayUrl = intent.getStringExtra(ChatNotifications.EXTRA_OPEN_GATEWAY)
+    val profile = intent.getStringExtra(ChatNotifications.EXTRA_OPEN_PROFILE)
+    val profileKnown = intent.getBooleanExtra(ChatNotifications.EXTRA_OPEN_PROFILE_KNOWN, profile != null)
+    val link = intent.data?.let { AppLink.parse(it.toString()) }
+    val inbox = intent.getStringExtra(ChatNotifications.EXTRA_OPEN_INBOX)
+    when {
+        inbox != null -> inboxLinks.open(inbox)
+        room != null -> roomLinks.open(room, title)
+        bot != null -> links.openBot(bot, title, sessionId, gatewayUrl = gatewayUrl)
+        sessionId != null -> links.open(sessionId, title, gatewayUrl = gatewayUrl, profile = profile, profileKnown = profileKnown)
+        link != null -> links.follow(link)
+        else -> return false
+    }
+    // Handled once: a recreated activity must not jump back to it.
+    intent.removeExtra(ChatNotifications.EXTRA_OPEN_SESSION)
+    intent.removeExtra(ChatNotifications.EXTRA_OPEN_TITLE)
+    intent.removeExtra(ChatNotifications.EXTRA_OPEN_GATEWAY)
+    intent.removeExtra(ChatNotifications.EXTRA_OPEN_PROFILE)
+    intent.removeExtra(ChatNotifications.EXTRA_OPEN_PROFILE_KNOWN)
+    intent.removeExtra(ChatNotifications.EXTRA_OPEN_BOT)
+    intent.removeExtra(ChatNotifications.EXTRA_OPEN_ROOM)
+    intent.removeExtra(ChatNotifications.EXTRA_OPEN_INBOX)
+    intent.data = null
+    return true
 }

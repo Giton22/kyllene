@@ -61,7 +61,19 @@ class PhoneCallActivity : ComponentActivity() {
             val ended = model.state.filterNotNull().first { it.ended }
             ended.error?.let { Toast.makeText(this@PhoneCallActivity, it, Toast.LENGTH_LONG).show() }
             // Never on the line: the question waits in the shade, without a sound, as the toast just said why.
-            ended.notAsked?.let { call -> call.request?.let { notifications.postRequest(call.storedSessionId, call.caller, it, quiet = true) } }
+            ended.notAsked?.let { call ->
+                call.request?.let {
+                    notifications.postRequest(
+                        call.storedSessionId,
+                        call.caller,
+                        it,
+                        quiet = true,
+                        gatewayUrl = call.scope?.gateway,
+                        profile = call.scope?.profile,
+                        profileKnown = call.scope?.profile != null,
+                    )
+                }
+            }
             finish()
         }
         // A rotation keeps the model: a call on the line, or one being picked up, carries on there.
@@ -110,7 +122,16 @@ class PhoneCallActivity : ComponentActivity() {
         // An answer for a screen already gone (rotated): the one in its place picks up.
         if (isFinishing || isDestroyed) return
         model.pickingUp?.let { call ->
-            call.request?.let { notifications.postRequest(call.storedSessionId, call.caller, it) }
+            call.request?.let {
+                notifications.postRequest(
+                    call.storedSessionId,
+                    call.caller,
+                    it,
+                    gatewayUrl = call.scope?.gateway,
+                    profile = call.scope?.profile,
+                    profileKnown = call.scope?.profile != null,
+                )
+            }
             call.agent?.end(CallOutcome.Declined)
         }
         why?.let { Toast.makeText(this, it, Toast.LENGTH_LONG).show() }

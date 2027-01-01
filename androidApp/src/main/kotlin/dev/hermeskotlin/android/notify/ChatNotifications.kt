@@ -151,6 +151,10 @@ class ChatNotifications(
         val talk: Boolean = false,
         val agent: AgentCall? = null,
         val scope: WatchScope? = null,
+        val gatewayUrl: String? = scope?.gateway,
+        val profile: String? = scope?.profile,
+        val profileKnown: Boolean = scope != null && scope.profile != null,
+        val bot: Bot? = null,
     ) {
         /** The ring-out's token: Android matches it by identity, and request ids come back as copies from intents. */
         internal val timer = Any()
@@ -254,7 +258,16 @@ class ChatNotifications(
     private var liveUpdatePosted = false
     private var liveUpdateDismissed = false
 
-    internal fun postLiveUpdate(state: LiveUpdateState?, chat: String?, title: String?, approval: Boolean, bots: BotNotifier) {
+    internal fun postLiveUpdate(
+        state: LiveUpdateState?,
+        chat: String?,
+        title: String?,
+        approval: Boolean,
+        bots: BotNotifier,
+        gatewayUrl: String? = null,
+        profile: String? = null,
+        profileKnown: Boolean = profile != null,
+    ) {
         if (liveUpdateDismissed) return
         val status = str(when {
             state == null -> R.string.notification_live_idle
@@ -262,7 +275,8 @@ class ChatNotifications(
             state.needsYou -> R.string.notification_live_waiting
             else -> R.string.notification_live_working
         })
-        val builder = base(CHANNEL_LIVE_UPDATE, chat, title)
+        val bot = chat?.let(bots::botWithChat)
+        val builder = base(CHANNEL_LIVE_UPDATE, chat, title, gatewayUrl, profile, profileKnown, bot)
             .setContentTitle(str(R.string.app_name))
             .setContentText(title?.let { "$it · $status" } ?: status)
             .setOnlyAlertOnce(true)
@@ -274,7 +288,7 @@ class ChatNotifications(
                 putExtra(NotificationActionReceiver.EXTRA_LIVE_UPDATE, liveUpdateToken)
             })
         if (chat != null) {
-            val destination = bots.botWithChat(chat)?.let { openBot(it, chat) } ?: openApp(chat, title)
+            val destination = bot?.let { openBot(it, chat, gatewayUrl) } ?: openApp(chat, title, gatewayUrl, profile, profileKnown)
             val actionLabel = str(if (state?.needsYou == true) R.string.notification_live_review else R.string.notification_live_open)
             builder.setContentIntent(destination)
                 .addAction(0, actionLabel, destination)
@@ -413,10 +427,28 @@ class ChatNotifications(
         ring: Boolean = false,
         talk: Boolean = false,
         quiet: Boolean = false,
+        gatewayUrl: String? = null,
+        profile: String? = null,
+        profileKnown: Boolean = profile != null,
+        bot: Bot? = null,
     ): Boolean {
         val rings = ring && !voiceOn() && !quietNow() && (request is InputRequest.Approval || request is InputRequest.Clarify) && synchronized(rang) { request.id !in rang }
-        if (rings) return postCall(Ringing(request.id, storedSessionId, title, request, talk))
-        val builder = base(CHANNEL_REQUESTS, storedSessionId, title)
+        if (rings) {
+            return postCall(
+                Ringing(
+                    id = request.id,
+                    storedSessionId = storedSessionId,
+                    title = title,
+                    request = request,
+                    talk = talk,
+                    gatewayUrl = gatewayUrl,
+                    profile = profile,
+                    profileKnown = profileKnown,
+                    bot = bot,
+                ),
+            )
+        }
+        val builder = base(CHANNEL_REQUESTS, storedSessionId, title, gatewayUrl, profile, profileKnown, bot)
             .setCategory(NotificationCompat.CATEGORY_REMINDER)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setSubText(title)
@@ -637,7 +669,17 @@ class ChatNotifications(
             return
         }
         val call = stopRinging(requestId) ?: return
-        call.request?.let { postRequest(call.storedSessionId, call.title, it) }
+        call.request?.let {
+            postRequest(
+                call.storedSessionId,
+                call.title,
+                it,
+                gatewayUrl = call.gatewayUrl,
+                profile = call.profile,
+                profileKnown = call.profileKnown,
+                bot = call.bot,
+            )
+        }
         call.agent?.end(CallOutcome.Declined)
     }
 
@@ -679,7 +721,18 @@ class ChatNotifications(
             return
         }
         val call = stopRinging(requestId) ?: return
-        call.request?.let { postRequest(call.storedSessionId, call.title, it, quiet = true) }
+        call.request?.let {
+            postRequest(
+                call.storedSessionId,
+                call.title,
+                it,
+                quiet = true,
+                gatewayUrl = call.gatewayUrl,
+                profile = call.profile,
+                profileKnown = call.profileKnown,
+                bot = call.bot,
+            )
+        }
         call.agent?.let { agent ->
             call.storedSessionId?.let { openers.put(it, agent.reason) }
             agent.end(CallOutcome.Answered)
@@ -693,7 +746,17 @@ class ChatNotifications(
             return
         }
         val call = stopRinging(requestId) ?: return
-        call.request?.let { postRequest(call.storedSessionId, call.title, it) }
+        call.request?.let {
+            postRequest(
+                call.storedSessionId,
+                call.title,
+                it,
+                gatewayUrl = call.gatewayUrl,
+                profile = call.profile,
+                profileKnown = call.profileKnown,
+                bot = call.bot,
+            )
+        }
         call.agent?.end(CallOutcome.Declined)
     }
 
@@ -731,12 +794,19 @@ class ChatNotifications(
                 .putExtra(NotificationActionReceiver.EXTRA_REQUEST_ID, call.id)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-        return context.packageManager.getLaunchIntentForPackage(context.packageName)!!
+        return appIntent()
             .setFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
             .putExtra(EXTRA_ANSWERED_CALL, call.id)
             .apply {
                 if (call.storedSessionId != null) {
-                    putExtra(EXTRA_OPEN_SESSION, call.storedSessionId).putExtra(EXTRA_OPEN_TITLE, call.title)
+                    applyChatDestination(
+                        storedSessionId = call.storedSessionId,
+                        title = call.title,
+                        gatewayUrl = call.gatewayUrl,
+                        profile = call.profile,
+                        profileKnown = call.profileKnown,
+                        bot = call.bot,
+                    )
                     addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
                 }
             }
@@ -746,7 +816,16 @@ class ChatNotifications(
     fun answer(requestId: String): Intent? = _ringing.value[requestId]?.let(::answerIntent)
 
     /** A finished turn, with an inline Reply that sends the next prompt to the same chat. */
-    fun postReply(storedSessionId: String, title: String?, text: String, failed: Boolean) {
+    fun postReply(
+        storedSessionId: String,
+        title: String?,
+        text: String,
+        failed: Boolean,
+        gatewayUrl: String? = null,
+        profile: String? = null,
+        profileKnown: Boolean = profile != null,
+        bot: Bot? = null,
+    ) {
         if (!failed && text.replyTextOrNull() == null) return
         val preview = text.toPlainText().take(MAX_PREVIEW)
             // A reply that is only a picture is still a reply; other markup that renders as nothing isn't.
@@ -758,7 +837,7 @@ class ChatNotifications(
                 }
             }
         val input = RemoteInput.Builder(NotificationActionReceiver.KEY_TEXT).setLabel(str(R.string.notification_message_hermes)).build()
-        val notification = base(CHANNEL_REPLIES, storedSessionId, title)
+        val notification = base(CHANNEL_REPLIES, storedSessionId, title, gatewayUrl, profile, profileKnown, bot)
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
             .setContentTitle(
                 if (failed) str(R.string.notification_turn_failed) else title?.takeIf { it.isNotBlank() } ?: str(R.string.notification_hermes_replied),
@@ -785,7 +864,14 @@ class ChatNotifications(
      * inline Reply that goes straight into its chat. Backed by the bot's shortcut, so it sits with
      * conversations and can be prioritised or bubbled like a person's.
      */
-    fun postBotMessage(bot: Bot, picture: ByteArray?, storedSessionId: String, text: String, viaPush: Boolean = false) {
+    fun postBotMessage(
+        bot: Bot,
+        picture: ByteArray?,
+        storedSessionId: String,
+        text: String,
+        viaPush: Boolean = false,
+        gatewayUrl: String? = null,
+    ) {
         val preview = text.replyTextOrNull()?.toPlainText()?.take(MAX_PREVIEW)
             // As in postReply: a reply that is only a picture is still a reply.
             ?.ifBlank { if (MARKDOWN_IMAGE.containsMatchIn(text)) finished else "" }
@@ -821,7 +907,7 @@ class ChatNotifications(
             // The bot's own silhouette in the status bar, not Herald's.
             .setSmallIcon(BotIcons.statusIcon(bot))
             .setColor(ContextCompat.getColor(context, R.color.notification_accent))
-            .setContentIntent(openBot(bot, storedSessionId))
+            .setContentIntent(openBot(bot, storedSessionId, gatewayUrl))
             .setAutoCancel(true)
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
             .setShortcutId(shortcut)
@@ -1003,13 +1089,16 @@ class ChatNotifications(
             .build(),
     )
 
-    private fun openBot(bot: Bot, storedSessionId: String): PendingIntent {
+    private fun openBot(bot: Bot, storedSessionId: String, gatewayUrl: String? = null): PendingIntent {
         val intent = appIntent()
             .setFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            .setData(openBotUri(gatewayUrl, bot.name))
             .putExtra(EXTRA_OPEN_BOT, bot.name)
             .putExtra(EXTRA_OPEN_SESSION, storedSessionId)
             .putExtra(EXTRA_OPEN_TITLE, bot.label)
-        return PendingIntent.getActivity(context, "bot:${bot.name}".hashCode(), intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        gatewayUrl?.let { intent.putExtra(EXTRA_OPEN_GATEWAY, it) }
+        val requestCode = "bot:${gatewayUrl.orEmpty()}:${bot.name}".hashCode()
+        return PendingIntent.getActivity(context, requestCode, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
     }
 
     /** Replaces an answered-from-the-shade notification when the answer couldn't be delivered. */
@@ -1049,10 +1138,18 @@ class ChatNotifications(
     }
 
     /** Tapping it opens Herald on [storedSessionId]'s chat, when the notification is about one. */
-    private fun base(channel: String, storedSessionId: String? = null, title: String? = null) = NotificationCompat.Builder(context, channel)
+    private fun base(
+        channel: String,
+        storedSessionId: String? = null,
+        title: String? = null,
+        gatewayUrl: String? = null,
+        profile: String? = null,
+        profileKnown: Boolean = false,
+        bot: Bot? = null,
+    ) = NotificationCompat.Builder(context, channel)
         .setSmallIcon(R.drawable.ic_notification)
         .setColor(ContextCompat.getColor(context, R.color.notification_accent))
-        .setContentIntent(openApp(storedSessionId, title))
+        .setContentIntent(openApp(storedSessionId, title, gatewayUrl, profile, profileKnown, bot))
         .setAutoCancel(true)
 
     @SuppressLint("MissingPermission") // canPost checks it.
@@ -1061,18 +1158,64 @@ class ChatNotifications(
         return canPost
     }
 
-    private fun openApp(storedSessionId: String?, title: String?): PendingIntent {
+    private fun openApp(
+        storedSessionId: String?,
+        title: String?,
+        gatewayUrl: String? = null,
+        profile: String? = null,
+        profileKnown: Boolean = false,
+        bot: Bot? = null,
+    ): PendingIntent {
         val intent = appIntent()
             .setFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
         if (storedSessionId != null) {
-            intent.putExtra(EXTRA_OPEN_SESSION, storedSessionId).putExtra(EXTRA_OPEN_TITLE, title)
+            intent.applyChatDestination(storedSessionId, title, gatewayUrl, profile, profileKnown, bot)
             // Delivered to the running activity (onNewIntent) rather than just bringing its task forward.
             intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         }
-        // One per chat: a shared request code would let the latest chat's extras overwrite the others'.
-        val requestCode = storedSessionId?.hashCode() ?: 0
+        // Data URI guarantees Android never collapses distinct chats, profiles, bots or gateways on hash collisions.
+        val requestCode = intent.data?.toString()?.hashCode() ?: 0
         return PendingIntent.getActivity(context, requestCode, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
     }
+
+    private fun Intent.applyChatDestination(
+        storedSessionId: String,
+        title: String?,
+        gatewayUrl: String?,
+        profile: String?,
+        profileKnown: Boolean,
+        bot: Bot?,
+    ) {
+        setData(openChatUri(gatewayUrl, profile, profileKnown, bot?.name, storedSessionId))
+        putExtra(EXTRA_OPEN_SESSION, storedSessionId)
+        putExtra(EXTRA_OPEN_TITLE, title ?: bot?.label)
+        gatewayUrl?.let { putExtra(EXTRA_OPEN_GATEWAY, it) }
+        if (bot != null) {
+            putExtra(EXTRA_OPEN_BOT, bot.name)
+        } else if (profileKnown) {
+            putExtra(EXTRA_OPEN_PROFILE_KNOWN, true)
+            profile?.let { putExtra(EXTRA_OPEN_PROFILE, it) }
+        }
+    }
+
+    private fun openChatUri(
+        gatewayUrl: String?,
+        profile: String?,
+        profileKnown: Boolean,
+        botName: String?,
+        storedSessionId: String,
+    ): Uri = ("herald-open:" + Uri.encode(
+        listOf(
+            gatewayUrl.orEmpty(),
+            if (profileKnown) "1" else "0",
+            profile.orEmpty(),
+            botName.orEmpty(),
+            storedSessionId,
+        ).joinToString("/"),
+    )).toUri()
+
+    private fun openBotUri(gatewayUrl: String?, botName: String): Uri =
+        ("herald-open:bot/" + Uri.encode("${gatewayUrl.orEmpty()}/$botName")).toUri()
 
     private fun action(name: String, key: String, mutable: Boolean = false, data: Uri? = null, extras: Intent.() -> Unit = {}): PendingIntent {
         val intent = Intent(context, NotificationActionReceiver::class.java).setAction(name).setData(data).apply(extras)
@@ -1111,6 +1254,11 @@ class ChatNotifications(
         /** On the launch intent of a notification about a chat: that chat's stored session id, and its title. */
         const val EXTRA_OPEN_SESSION = "open_session_id"
         const val EXTRA_OPEN_TITLE = "open_session_title"
+
+        /** On the launch intent of a notification about a chat: the gateway and profile it belongs to. */
+        const val EXTRA_OPEN_GATEWAY = "open_gateway_url"
+        const val EXTRA_OPEN_PROFILE = "open_profile"
+        const val EXTRA_OPEN_PROFILE_KNOWN = "open_profile_known"
 
         /** On the launch intent of a bot's notification or shortcut: the bot's profile. */
         const val EXTRA_OPEN_BOT = "open_bot"

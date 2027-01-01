@@ -247,7 +247,12 @@ class ActiveSessions(
     ): LiveSessions? {
         if (!client.sessionAuthority) {
             return try {
-                val rows = parse(client.request("session.active_list"), profile = null, askedAtMillis = askedAt)
+                val rows = parse(
+                    client.request("session.active_list"),
+                    profile = null,
+                    askedAtMillis = askedAt,
+                    readRowProfile = true,
+                )
                 LiveSessions(rows, askedAt, client = client)
             } catch (e: CancellationException) {
                 throw e
@@ -316,16 +321,22 @@ class ActiveSessions(
         return if (anySucceeded) LiveSessions(merged, askedAt, askedByProfile, client) else null
     }
 
-    private fun parse(result: JsonElement, profile: String?, askedAtMillis: Long): Map<String, LiveSession> =
+    private fun parse(
+        result: JsonElement,
+        profile: String?,
+        askedAtMillis: Long,
+        readRowProfile: Boolean = false,
+    ): Map<String, LiveSession> =
         ((result as? JsonObject)?.get("sessions") as? JsonArray).orEmpty().mapNotNull { row ->
             val obj = runCatching { row.jsonObject }.getOrNull() ?: return@mapNotNull null
             val key = obj.string("session_key")?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
             val runtimeId = obj.string("id")?.takeIf { it.isNotBlank() } ?: key
+            val rowProfile = profile ?: if (readRowProfile) obj.string("profile")?.takeIf { it.isNotBlank() } else null
             key to LiveSession(
                 runtimeId = runtimeId,
                 status = LiveStatus.parse(obj.string("status")),
                 title = obj.string("title").orEmpty(),
-                profile = profile,
+                profile = rowProfile,
                 askedAtMillis = askedAtMillis,
                 source = obj.string("source")?.takeIf { it.isNotBlank() },
             )
