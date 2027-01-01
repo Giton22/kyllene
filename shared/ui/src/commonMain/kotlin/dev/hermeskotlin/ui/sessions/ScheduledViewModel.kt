@@ -389,15 +389,17 @@ class ScheduledViewModel(
                 // A bot's routine goes in the bot's own store, so it runs as the bot.
                 api.create(url, draft, profile = owner?.profile).withProfile(owner?.profile)
             } else {
+                // Against what the form opened with: a field left alone isn't sent, or it would undo an edit made elsewhere since.
+                val opened = editor.job ?: existing
                 val changes = buildMap {
-                    if (draft.name != existing.name) put("name", draft.name)
-                    if (draft.prompt != existing.prompt.trim()) put("prompt", draft.prompt)
-                    if (draft.schedule.isNotEmpty() && draft.schedule != existing.editableSchedule) put("schedule", draft.schedule)
-                    if (draft.deliver != (existing.deliver ?: LOCAL_DELIVERY.id)) put("deliver", draft.deliver)
+                    if (draft.name != opened.name) put("name", draft.name)
+                    if (draft.prompt != opened.prompt.trim()) put("prompt", draft.prompt)
+                    if (draft.schedule.isNotEmpty() && draft.schedule != opened.editableSchedule) put("schedule", draft.schedule)
+                    if (draft.deliver != (opened.deliver ?: LOCAL_DELIVERY.id)) put("deliver", draft.deliver)
                     // All go together: a model kept with another provider's name would be looked up there, and a kept
                     // endpoint would still be called (v0.23.2+ refuse a provider that doesn't match it). Empty clears.
-                    val existingBaseUrl = existing.baseUrl.orNone()
-                    if (draft.model != existing.model.orNone() || draft.provider != existing.provider.orNone() || editor.baseUrl != existingBaseUrl) {
+                    val existingBaseUrl = opened.baseUrl.orNone()
+                    if (draft.model != opened.model.orNone() || draft.provider != opened.provider.orNone() || editor.baseUrl != existingBaseUrl) {
                         put("model", draft.model.orEmpty())
                         put("provider", draft.provider.orEmpty())
                         if (existingBaseUrl != null) put("base_url", editor.baseUrl.orEmpty())

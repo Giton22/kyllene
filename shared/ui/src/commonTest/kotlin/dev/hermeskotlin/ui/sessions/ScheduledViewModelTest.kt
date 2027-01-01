@@ -534,6 +534,24 @@ class ScheduledViewModelTest {
     }
 
     @Test
+    fun aRenameDoesNotUndoAPromptChangedElsewhereSinceTheFormOpened() = runTest(dispatcher) {
+        jobsBody = "[$scribesBrief]"
+        val vm = viewModel(connected = true)
+        vm.bind(gateway)
+        vm.awaitLoaded()
+        vm.openJob("a1")
+        delay(1_000)
+        vm.editJob()
+        vm.name.setTextAndPlaceCursorAtEnd("Morning brief")
+        jobsBody = jobsBody.replace("Brief me", "Brief me, with the weather")
+        event("cron.changed")
+        delay(8_000)
+        vm.saveJob()
+        delay(1_000)
+        assertEquals("""{"updates":{"name":"[bot:scribe] Morning brief"}}""", updatedBody)
+    }
+
+    @Test
     fun aJobJustCreatedIsNotTakenForACopyInAnotherStore() = runTest(dispatcher) {
         fun inStore(profile: String) = """[{"id":"n1","name":"New","profile":"$profile","prompt":"Do it","schedule":{"kind":"cron","expr":"0 9 * * *"}}]"""
         jobsBody = "[]"
