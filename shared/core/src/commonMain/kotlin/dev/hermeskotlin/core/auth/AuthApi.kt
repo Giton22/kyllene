@@ -78,7 +78,7 @@ class AuthApi(
             }
         }.map { response ->
             tokens.set(url, response.body<NativeSession>())
-            cookies.clear(Url(url.value).host)
+            cookies.clear(Url(url.value))
         }
 
     /** `POST /auth/password-login` → session cookies. Old browser sign-in tokens would win over them, so they go. */
@@ -124,7 +124,7 @@ class AuthApi(
         } catch (_: Exception) {
             // Offline sign-out still clears the local session.
         }
-        cookies.clear(Url(url.value).host)
+        cookies.clear(Url(url.value))
         tokens.set(url, null)
     }
 

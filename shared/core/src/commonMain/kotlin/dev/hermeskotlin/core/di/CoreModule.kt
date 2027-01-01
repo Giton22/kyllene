@@ -98,7 +98,7 @@ expect val platformModule: Module
 
 val coreModule = module {
     single { CoroutineScope(SupervisorJob() + Dispatchers.Default) }
-    single { PersistentCookiesStorage(get()) }
+    single { PersistentCookiesStorage(get(), get()) }
     single { WebCookieJar(get(), get(), get(), get()) }
     single { AccessTokens(get()) }
     single { NativeTokens(get()) }

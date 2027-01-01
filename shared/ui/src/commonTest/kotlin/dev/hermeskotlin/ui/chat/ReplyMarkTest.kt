@@ -1,6 +1,7 @@
 package dev.hermeskotlin.ui.chat
 
 import dev.hermeskotlin.core.chat.ChatMessage
+import dev.hermeskotlin.core.chat.SendCheck
 import dev.hermeskotlin.core.chat.ToolActivity
 import dev.hermeskotlin.core.chat.TranscriptEvent
 import dev.hermeskotlin.core.chat.TurnOutcome
@@ -189,5 +190,28 @@ class ReplyMarkTest {
         assertTrue(afterDismiss.next(away = true, prompt.key, replied.replyMark(), onlyDismissedCards = replied.onlyDismissedSideCardsFrom(dismissed)).new)
         assertFalse(replied.onlyDismissedSideCardsFrom(withCard))
         assertTrue(away.next(away = true, prompt.key, replied.replyMark(), onlyDismissedCards = replied.onlyDismissedSideCardsFrom(withCard)).new)
+    }
+
+    @Test
+    fun dismissingAFailedSendWhileAwayIsNotANewReply() {
+        val reply = ChatMessage.Assistant("a1", text = "Done")
+        val failed = ChatMessage.User("local-0", "Try again", check = SendCheck.NotReceived)
+        val withFailed = listOf(prompt, reply, failed)
+        val away = ReplySeen(prompt.key, withFailed.replyMark()).next(away = true, prompt.key, withFailed.replyMark())
+
+        val dismissed = listOf(prompt, reply)
+        assertTrue(dismissed.onlyDismissedSideCardsFrom(withFailed))
+        val afterDismiss = away.next(away = true, prompt.key, dismissed.replyMark(), onlyDismissedCards = dismissed.onlyDismissedSideCardsFrom(withFailed))
+        assertFalse(afterDismiss.new)
+
+        val uncertain = listOf(prompt, reply, failed.copy(check = SendCheck.Unknown))
+        assertFalse(dismissed.onlyDismissedSideCardsFrom(uncertain))
+
+        // A real reply afterwards still counts as news, as does one arriving in the same update as a dismissal.
+        val replied = dismissed + ChatMessage.Assistant("a2", text = "Next answer")
+        assertFalse(replied.onlyDismissedSideCardsFrom(dismissed))
+        assertTrue(afterDismiss.next(away = true, prompt.key, replied.replyMark(), onlyDismissedCards = replied.onlyDismissedSideCardsFrom(dismissed)).new)
+        assertFalse(replied.onlyDismissedSideCardsFrom(withFailed))
+        assertTrue(away.next(away = true, prompt.key, replied.replyMark(), onlyDismissedCards = replied.onlyDismissedSideCardsFrom(withFailed)).new)
     }
 }

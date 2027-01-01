@@ -174,6 +174,9 @@ sealed interface ChatMessage {
         /** Keep the original main-chat context across edits and retries of this queued prompt. */
         internal val queuedMainContext: String? = null,
     ) : ChatMessage {
+        val canDismissFailedSend: Boolean
+            get() = check == SendCheck.NotReceived && !hidden && !pending && !queued && rowId == null
+
         internal val agentReactionRowId: Long? get() = reactionRowId ?: rowId
     }
 

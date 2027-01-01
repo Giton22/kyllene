@@ -1,15 +1,19 @@
 package dev.hermeskotlin.core.media
 
+import dev.hermeskotlin.core.chat.AttachmentUploads
 import dev.hermeskotlin.core.gateway.GatewayUrl
 import dev.hermeskotlin.core.network.ApiResult
 import dev.hermeskotlin.core.network.createHttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
 import io.ktor.client.engine.mock.toByteArray
+import io.ktor.client.plugins.HttpTimeoutCapability
+import io.ktor.client.plugins.HttpTimeoutConfig
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
 import kotlinx.coroutines.test.runTest
+import kotlinx.io.IOException
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
@@ -103,6 +107,32 @@ class MediaApiFilesTest {
 
         assertEquals("Not Found", result.message)
         assertEquals(listOf("/api/fs/download?path=%2Fa.txt&profile=rin"), paths)
+    }
+
+    @Test
+    fun aWholeFileMayTakeAsLongAsItKeepsComing() = runTest {
+        val timeouts = mutableMapOf<String, HttpTimeoutConfig?>()
+        val api = MediaApi(createHttpClient(MockEngine { request ->
+            timeouts[request.url.encodedPath] = request.getCapabilityOrNull(HttpTimeoutCapability)
+            respond("x", HttpStatusCode.OK)
+        }))
+
+        assertIs<ApiResult.Success<ByteArray>>(api.file(url, "/app.apk"))
+        assertIs<ApiResult.Success<ByteArray>>(api.download(url, "/app.apk"))
+
+        assertEquals(setOf("/api/files/download", "/api/fs/download"), timeouts.keys)
+        for ((path, timeout) in timeouts) {
+            assertEquals(HttpTimeoutConfig.INFINITE_TIMEOUT_MS, timeout?.requestTimeoutMillis, path)
+            assertEquals(AttachmentUploads.STALL_TIMEOUT_MS, timeout?.socketTimeoutMillis, path)
+        }
+    }
+
+    @Test
+    fun aFileThatCantBeFetchedIsAFailureAndNoException() = runTest {
+        val api = MediaApi(createHttpClient(MockEngine { throw IOException("Connection refused") }))
+
+        assertIs<ApiResult.Unavailable>(api.file(url, "/app.apk"))
+        assertIs<ApiResult.Unavailable>(api.download(url, "/app.apk"))
     }
 
     @Test

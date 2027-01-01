@@ -119,6 +119,7 @@ interface ChatActions {
     fun resend(key: String)
 
     fun dismissReactionFollowUp(key: String) {}
+    fun dismissFailedSend(message: ChatMessage.User) {}
 
     /** Takes an unsettled prompt back into the composer to change it. */
     fun editMessage(key: String)

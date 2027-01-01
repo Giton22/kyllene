@@ -80,11 +80,15 @@ internal class LinuxPushKeys(private val store: KeyValueStore) : PushKeys, PushI
     private data class Replay(val version: Int, val deviceId: String, val gatewayUrl: String,
         val topic: String, val gateway: PushGateway, val seen: Map<String, Long>, val since: Long?)
 
-    override fun subscription(gatewayUrl: String): PushSubscription? = locked {
+    override fun pin(gatewayUrl: String): PushSubscription? = locked {
         val state = read()
         val device = state.device ?: return@locked null
         val gateway = state.gateway?.takeIf { state.gatewayUrl == gatewayUrl } ?: return@locked null
-        val subscription = PushSubscription(gatewayUrl, device.id, NtfyClient.DEFAULT_SERVER, device.pushTopic, gateway, null)
+        PushSubscription(gatewayUrl, device.id, NtfyClient.DEFAULT_SERVER, device.pushTopic, gateway, null)
+    }
+
+    override fun subscription(gatewayUrl: String): PushSubscription? = locked {
+        val subscription = pin(gatewayUrl) ?: return@locked null
         subscription.copy(sinceSeconds = replay(subscription).since)
     }
 

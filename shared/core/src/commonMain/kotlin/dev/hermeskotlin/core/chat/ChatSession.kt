@@ -1104,11 +1104,16 @@ class ChatSession(
         if (message.hidden) removeUnsettledPrompt(key, allowHidden = true)
     }
 
-    private fun removeUnsettledPrompt(key: String, allowHidden: Boolean): String? {
+    /** Discard only the failed copy the user saw. Local keys repeat across chats. */
+    fun dismissFailedSend(message: ChatMessage.User) {
+        if (message.canDismissFailedSend) removeUnsettledPrompt(message.key, allowHidden = false, expected = message)
+    }
+
+    private fun removeUnsettledPrompt(key: String, allowHidden: Boolean, expected: ChatMessage.User? = null): String? {
         val message = _state.value.messages.firstOrNull { it.key == key } as? ChatMessage.User ?: return null
         if (!allowHidden && message.hidden) return null
         if (message.check != SendCheck.Unknown && message.check != SendCheck.NotReceived) return null
-        removeUnsettledBubble(key)
+        if (!removeUnsettledBubble(key, expected)) return null
         val submission = message.submissionId
         if (submission != null && submission in pendingThreadRoots.value) {
             val session = _state.value.storedSessionId
@@ -1130,14 +1135,16 @@ class ChatSession(
         if (message.check == SendCheck.UnconfirmedThread) removeUnsettledBubble(key)
     }
 
-    private fun removeUnsettledBubble(key: String) {
-        unsettled.remove(key)
+    private fun removeUnsettledBubble(key: String, expected: ChatMessage.User? = null): Boolean {
         _state.update { state ->
+            if (expected != null && state.messages.none { it === expected }) return false
             state.copy(
                 messages = state.messages.filterNot { it.key == key }.coalescingLiveNotices(),
                 unconfirmedThreadNoticeKey = state.unconfirmedThreadNoticeKey.takeUnless { it == key },
             )
         }
+        unsettled.remove(key)
+        return true
     }
 
     /**
@@ -4134,14 +4141,16 @@ class ChatSession(
                 rows = joined ?: if (full) page.fromFirstTurn() else page
                 rowsSessionId = result.value.sessionId
                 olderSkew = 0
-                showRows(flagged, older, freshRows = page.mapNotNullTo(HashSet()) { it.id }, shownBeforeRead = shownBeforeRead)
+                val freshRows = page.mapNotNullTo(HashSet()) { it.id }
+                // Silent wakes can leave nothing visible, and a steer's row can sit on an older page: read back
+                // before laying out rows so steers match in chronological order and the offline copy writes once.
+                val hasOlder = loadEarlierRowsIfNeeded(id, older, shownBeforeRead, freshRows)
+                showRows(flagged, hasOlder, freshRows = freshRows, shownBeforeRead = shownBeforeRead)
                 if (pendingThreadRoots.value.isNotEmpty()) {
                     val attached = connectedClient()?.let(::liveRuntimeId) != null
                     recordReplyThreadTurns(rows.recoverBotReplyThreadTurns(pendingThreadRoots.value, !attached || _state.value.running))
                 }
                 saveCopy(id, rows, rowsSessionId)
-                loadEarlierRowsIfNeeded()
-                if (savedCopyKey?.steers?.isNotEmpty() == true) saveSteers()
                 // In the event order, so a reaction that arrives meanwhile isn't overwritten by an older one.
                 if (heldReactions.value.isNotEmpty()) scope.launch {
                     streamMutex.withLock { landHeldReactions(nowSeconds(), keepUnshown = true, readAfter = heldBeforeRead) }
@@ -4288,86 +4297,107 @@ class ChatSession(
         return !_state.value.olderMessages
     }
 
+    private data class OlderPage(val fresh: List<SessionMessage>, val full: Boolean)
+
     private suspend fun loadOlderPage(limit: Int): Boolean {
         if (!_state.value.olderMessages) return true
         _state.update { it.copy(loadingOlder = true) }
         try {
-            return historyMutex.withLock { loadOlderPageLocked(limit) }
+            return historyMutex.withLock {
+                val id = _state.value.storedSessionId ?: return@withLock false
+                if (!_state.value.olderMessages) return@withLock true
+                val fetched = fetchOlderPageLocked(id, limit, reportError = true) ?: return@withLock false
+                val startedAt = turnStart()
+                val shownBefore = historyToMessages(rows, rowsSessionId, startedAt).mapTo(HashSet()) { it.key }
+                rows = fetched.fresh + rows
+                val flagged = risks?.all().orEmpty()
+                _state.update { state ->
+                    // The stored rows lead the list; what follows them (the live turn, local notes) stays as it is.
+                    val stored = state.messages.takeWhile { it.key in shownBefore }.size
+                    state.copy(
+                        // The live reply took in the turn's saved steps, which this page brings again.
+                        messages = (historyToMessages(rows, rowsSessionId, startedAt).withRisks(flagged)
+                            .withToolTimings(state.messages.observedToolTimings())
+                            .keepShownAgentReactions(state.messages) + state.messages.drop(stored).withoutStoredSteers(rows))
+                            .withSavedStepsFolded(),
+                        replyThreads = state.replyThreads?.withHistory(rows),
+                        olderMessages = fetched.full,
+                    )
+                }
+                if (savedCopyKey?.steers?.isNotEmpty() == true) saveSteers()
+                true
+            }
         } finally {
             _state.update { it.copy(loadingOlder = false) }
         }
     }
 
     /**
-     * Reads an older page of [limit] rows into [rows], the history lock already held. A pending steer's stored row
-     * can be on one of those older pages, so it is matched as soon as it comes in.
+     * Reads one older page of [limit] rows and filters out rows already loaded or newer than the oldest loaded row,
+     * advancing [olderSkew] when the page held only those. The history lock is already held.
      */
-    private suspend fun loadOlderPageLocked(limit: Int): Boolean {
-        val id = _state.value.storedSessionId ?: return false
-        if (!_state.value.olderMessages) return true
+    private suspend fun fetchOlderPageLocked(id: String, limit: Int, reportError: Boolean): OlderPage? {
         // Counted back from the newest row, so it reads from just before the oldest one loaded.
         val result = sessions.messages(gateway, id, limit = limit, profile = profile, offset = rows.size + olderSkew)
         if (result !is ApiResult.Success) {
-            _state.update { it.copy(error = "Couldn't load earlier messages. ${result.errorMessage}".trim()) }
-            return false
+            if (reportError) _state.update { it.copy(error = "Couldn't load earlier messages. ${result.errorMessage}".trim()) }
+            return null
         }
         val page = result.value.messages
         val full = page.size >= limit
         val known = rows.mapNotNullTo(HashSet()) { it.id }
-        // Rows already loaded come again when the transcript grew since: skip them, and past them next time.
-        val fresh = (if (full) page.fromFirstTurn() else page).filter { it.id == null || it.id !in known }
-        // Past only those: rows before the page's first prompt that aren't loaded yet come with the next page.
-        if (fresh.isEmpty() && full) olderSkew += page.count { it.id != null && it.id in known }
-        val startedAt = turnStart()
-        val shownBefore = historyToMessages(rows, rowsSessionId, startedAt).mapTo(HashSet()) { it.key }
-        rows = fresh + rows
-        val flagged = risks?.all().orEmpty()
-        _state.update { state ->
-            // The stored rows lead the list; what follows them (the live turn, local notes) stays as it is.
-            val stored = state.messages.takeWhile { it.key in shownBefore }.size
-            state.copy(
-                // The live reply took in the turn's saved steps, which this page brings again.
-                messages = (historyToMessages(rows, rowsSessionId, startedAt).withRisks(flagged)
-                    .withToolTimings(state.messages.observedToolTimings())
-                    .keepShownAgentReactions(state.messages) + state.messages.drop(stored).withoutStoredSteers(rows))
-                    .withSavedStepsFolded(),
-                replyThreads = state.replyThreads?.withHistory(rows),
-                olderMessages = full,
-            )
+        val oldestId = rows.mapNotNull { it.id }.minOrNull()
+        // Rows already loaded (or newer ones added since) come again when the transcript grew: skip them,
+        // and step past them next time so prepended rows stay in chronological order.
+        val fresh = (if (full) page.fromFirstTurn() else page).filter { row ->
+            val rowId = row.id
+            rowId == null || (rowId !in known && (oldestId == null || rowId < oldestId))
         }
-        if (savedCopyKey?.steers?.isNotEmpty() == true) saveSteers()
-        return true
+        // Past only those: rows before the page's first prompt that aren't loaded yet come with the next page.
+        if (fresh.isEmpty() && full) {
+            olderSkew += page.count { row ->
+                val rowId = row.id
+                rowId != null && (rowId in known || (oldestId != null && rowId >= oldestId))
+            }
+        }
+        return OlderPage(fresh, full)
     }
 
     /**
      * A page of silent wakes can leave nothing to scroll, and a pending steer's row can be further back.
-     * Read past either while holding the history lock, within one shared limit.
+     * Read past either while holding the history lock, within one shared limit, stopping once visible rows
+     * exist and every unmatched pending steer could no longer sit before the oldest loaded row.
      */
-    private suspend fun loadEarlierRowsIfNeeded() {
+    private suspend fun loadEarlierRowsIfNeeded(
+        id: String,
+        initialOlder: Boolean,
+        shownBeforeRead: List<ChatMessage>,
+        freshRows: MutableSet<Long>,
+    ): Boolean {
+        var older = initialOlder
         repeat(MAX_READ_BACK_PAGES) {
+            if (!older) return false
             val state = _state.value
-            if (!state.olderMessages) return
-            val visible = state.messages.any { it !is ChatMessage.User || !it.hidden }
-            if (visible && state.messages.none { it is ChatMessage.User && it.steerAfter != null }) return
-            if (!loadOlderPageLocked(HISTORY_PAGE_MAX)) return
+            val needsVisible = !hasVisibleMessages(state, shownBeforeRead)
+            val needsSteer = hasPendingSteerOlderThanLoaded(state, shownBeforeRead)
+            if (!needsVisible && !needsSteer) return older
+            val fetched = fetchOlderPageLocked(id, HISTORY_PAGE_MAX, reportError = needsVisible) ?: return older
+            rows = fetched.fresh + rows
+            fetched.fresh.mapNotNullTo(freshRows) { it.id }
+            older = fetched.full
         }
+        return older
     }
 
+    private fun hasVisibleMessages(state: ChatState, shownBeforeRead: List<ChatMessage>): Boolean =
+        historyToMessages(rows, rowsSessionId, turnStart()).any { it !is ChatMessage.User || !it.hidden } ||
+            keptLiveMessages(state, shownBeforeRead).any { it !is ChatMessage.User || !it.hidden }
+
     /**
-     * Shows the loaded [rows] in place of the stored messages, keeping what they can't hold yet. [savedCopyAt]: they're
-     * the copy saved on this device then, not the gateway's. [relaid]: the same rows again, now that the turn's start is known.
+     * Messages from [state] that [showRows] keeps alongside the stored transcript: streaming or local-only rows,
+     * a live correction and everything after it, and queued prompts that the read has not settled yet.
      */
-    private fun showRows(
-        flagged: Map<String, ToolRisk>,
-        older: Boolean,
-        savedCopyAt: Long? = null,
-        relaid: Boolean = false,
-        cachedTimings: Map<String, ToolTiming> = emptyMap(),
-        freshRows: Set<Long> = emptySet(),
-        shownBeforeRead: List<ChatMessage>? = null,
-    ) = _state.update { state ->
-        // Read again on each try of the update, so the one that lands says what the rows were laid out with.
-        val startedAt = turnStart().also { rowsLaidOutFor = it }
+    private fun keptLiveMessages(state: ChatState, shownBeforeRead: List<ChatMessage>?): List<ChatMessage> {
         // Keep a reply that is streaming right now; the stored rows don't have it yet. Nor do they
         // have a correction mid-turn, or the part of the reply shown before it.
         val corrected = state.messages.indexOfFirst { it.key == state.correctedReplyKey }
@@ -4400,11 +4430,54 @@ class ChatSession(
                     files.refs() == message.attachments.refs()
             }
         }
-        val live = if (corrected >= 0) {
+        return if (corrected >= 0) {
             state.messages.take(corrected).filter(::keep) + state.messages.drop(corrected)
         } else {
             state.messages.filter(::keep)
         }
+    }
+
+    private fun hasPendingSteerOlderThanLoaded(state: ChatState, shownBeforeRead: List<ChatMessage>): Boolean {
+        val lastPlainPrompt = rows.lastPlainPromptId()
+        val pending = state.messages.mapNotNull { message ->
+            if (message !is ChatMessage.User || message.steerAfter == null) return@mapNotNull null
+            if (message.steerAfter == BEFORE_HISTORY || shownBeforeRead.none { it.key == message.key }) {
+                message.copy(steerAfter = maxOf(message.steerAfter, lastPlainPrompt))
+            } else message
+        }
+        if (pending.isEmpty()) return false
+        val unmatched = pending.withoutStoredSteers(rows)
+            .filterIsInstance<ChatMessage.User>()
+            .filter { it.steerAfter != null }
+        if (unmatched.isEmpty()) return false
+        val oldestId = rows.mapNotNull { it.id }.minOrNull() ?: return true
+        val newestId = rows.mapNotNull { it.id }.maxOrNull() ?: return true
+        val unmatchedKeys = unmatched.mapTo(HashSet()) { it.key }
+        // A steer matched on a loaded page could belong to an older row and free that loaded row for an
+        // unmatched steer whose original steerAfter precedes the newest loaded row (including combined rows).
+        val canDisplace = pending.any { it.key in unmatchedKeys && (it.steerAfter ?: 0L) < newestId }
+        // withoutStoredSteers requires row.id > steerAfter, so older pages cannot match once oldestId <= steerAfter.
+        return pending.any { steer ->
+            (steer.steerAfter ?: 0L) < oldestId && (steer.key in unmatchedKeys || canDisplace)
+        }
+    }
+
+    /**
+     * Shows the loaded [rows] in place of the stored messages, keeping what they can't hold yet. [savedCopyAt]: they're
+     * the copy saved on this device then, not the gateway's. [relaid]: the same rows again, now that the turn's start is known.
+     */
+    private fun showRows(
+        flagged: Map<String, ToolRisk>,
+        older: Boolean,
+        savedCopyAt: Long? = null,
+        relaid: Boolean = false,
+        cachedTimings: Map<String, ToolTiming> = emptyMap(),
+        freshRows: Set<Long> = emptySet(),
+        shownBeforeRead: List<ChatMessage>? = null,
+    ) = _state.update { state ->
+        // Read again on each try of the update, so the one that lands says what the rows were laid out with.
+        val startedAt = turnStart().also { rowsLaidOutFor = it }
+        val live = keptLiveMessages(state, shownBeforeRead)
         // The running turn's saved steps apart from the reply before them, to fold into its live reply below.
         val stored = historyToMessages(rows, rowsSessionId, startedAt).withRisks(flagged)
             .withToolTimings(cachedTimings + state.messages.observedToolTimings())

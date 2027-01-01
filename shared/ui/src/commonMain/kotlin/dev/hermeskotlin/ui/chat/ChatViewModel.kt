@@ -1877,6 +1877,10 @@ class ChatViewModel(
         session.value?.takeBack(key)?.let(::giveBack)
     }
 
+    override fun dismissFailedSend(message: ChatMessage.User) {
+        currentChat()?.dismissFailedSend(message)
+    }
+
     override fun dismissUnconfirmedSend(key: String) {
         session.value?.dismissUnconfirmedSend(key)
     }
