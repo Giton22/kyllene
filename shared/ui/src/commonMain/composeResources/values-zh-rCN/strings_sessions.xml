@@ -123,6 +123,7 @@
     <string name="sessions_goal_and_loops">目标和循环</string>
     <string name="sessions_export_markdown">导出为 Markdown</string>
     <string name="sessions_copy_session_id">复制会话 ID</string>
+    <string name="sessions_add_home_screen">添加到主屏幕</string>
     <string name="sessions_rename_chat">重命名对话</string>
     <string name="sessions_rename_chat_detail">留空可清除标题。</string>
     <string name="sessions_delete_chat_title">删除对话？</string>

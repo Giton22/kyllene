@@ -133,6 +133,7 @@
     <string name="sessions_goal_and_loops">Goal and loops</string>
     <string name="sessions_export_markdown">Export as Markdown</string>
     <string name="sessions_copy_session_id">Copy session ID</string>
+    <string name="sessions_add_home_screen">Add to home screen</string>
     <string name="sessions_rename_chat">Rename chat</string>
     <string name="sessions_rename_chat_detail">Leave empty to clear the title.</string>
     <string name="sessions_delete_chat_title">Delete chat?</string>

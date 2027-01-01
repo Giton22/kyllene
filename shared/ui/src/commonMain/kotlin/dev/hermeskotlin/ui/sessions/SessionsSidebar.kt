@@ -4017,6 +4017,8 @@ internal fun SessionActionsSheet(
     onDelete: ((SessionSummary) -> Unit)?,
     onExport: ((SessionSummary) -> Unit)? = null,
     onCopyId: ((SessionSummary) -> Unit)? = null,
+    /** Adds the chat to the phone's home screen; null where the platform has no such shortcut. */
+    onAddToHomeScreen: ((SessionSummary) -> Unit)? = null,
     onFiles: ((SessionSummary) -> Unit)? = null,
     onUsage: ((SessionSummary) -> Unit)? = null,
     onProcesses: ((SessionSummary) -> Unit)? = null,
@@ -4078,6 +4080,7 @@ internal fun SessionActionsSheet(
         onControl?.let { SheetAction(stringResource(Res.string.sessions_goal_and_loops), Lucide.Target, act(it)) }
         onExport?.let { SheetAction(stringResource(Res.string.sessions_export_markdown), Lucide.Download, act(it)) }
         onCopyId?.let { SheetAction(stringResource(Res.string.sessions_copy_session_id), Lucide.Copy, act(it)) }
+        onAddToHomeScreen?.let { SheetAction(stringResource(Res.string.sessions_add_home_screen), Lucide.House, act(it)) }
         onToggleArchived?.let {
             SheetAction(
                 stringResource(if (s.archived) Res.string.sessions_unarchive else Res.string.sessions_archive),

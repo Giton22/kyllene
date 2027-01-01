@@ -86,6 +86,7 @@ internal fun ChatMenu(
     @Suppress("DEPRECATION") val clipboard = LocalClipboardManager.current
     val media = rememberMediaActions()
     val scope = rememberCoroutineScope()
+    val chatShortcut = rememberChatShortcut()
     var exported by remember { mutableStateOf<SaveOutcome?>(null) }
     // A phone shares the export instead, so it has nothing to say here.
     if (isDesktop) ExportedToast(exported, onDismiss = { exported = null })
@@ -110,6 +111,7 @@ internal fun ChatMenu(
             if (isDesktop) scope.launch { exported = media.saveOutcome(bytes, name) } else media.share(bytes, name)
         },
         onCopyId = { clipboard.setText(AnnotatedString(it.id)) },
+        onAddToHomeScreen = if (chatShortcut.available) { { s -> chatShortcut.add(s) } } else null,
         onFiles = { onFiles() },
         onUsage = { onUsage() },
         onProcesses = { onProcesses() },
