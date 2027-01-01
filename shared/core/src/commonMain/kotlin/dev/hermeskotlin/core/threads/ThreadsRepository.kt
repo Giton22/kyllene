@@ -10,6 +10,7 @@ import dev.hermeskotlin.core.sessions.SessionSummary
 import dev.hermeskotlin.core.sessions.SessionsApi
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -37,6 +38,7 @@ class ThreadsRepository(
     private val lastChats: LastChatStore? = null,
     /** What a thread's new chat tells the agent first, out of sight (the app's starting instruction). */
     private val startInstruction: () -> String? = { null },
+    private val clock: () -> Long = { Clock.System.now().toEpochMilliseconds() },
     /** The local date and time an archived thread chat is named with: `yyyy-MM-dd HH:mm`, or with seconds. */
     private val stamp: (withSeconds: Boolean) -> String = { localStamp(Clock.System.now().toEpochMilliseconds(), it) },
 ) {
@@ -60,6 +62,9 @@ class ThreadsRepository(
     /** The profile's own name (`default` for the default one), which its `ui_meta` is written under. */
     private var profileName: String? = null
     private var readAt = 0L
+
+    /** The scope a refresh waits its turn for; it covers what asks meanwhile. */
+    private var waitingFor: Scope? = null
     private val writes = Mutex()
 
     /** The threads being started fresh right now. */
@@ -85,14 +90,24 @@ class ThreadsRepository(
     }
 
     /**
-     * Reads the threads again; at most every [READ_EVERY_MS] unless [force]. A failed read keeps what shows. Read
-     * under the write lock, so a read that began before a save can't put the list from before it back.
+     * Reads the threads again; unless [force], [READ_EVERY_MS] after the last read at the earliest, which this waits
+     * for: skipped, another device's change would stay unseen for as long as nothing else asks. A failed read keeps
+     * what shows. Read under the write lock, so a read that began before a save can't put the list from before it back.
      */
     suspend fun refresh(force: Boolean = false) {
         val scope = _scope.value ?: return
-        val now = Clock.System.now().toEpochMilliseconds()
-        if (!force && now - readAt < READ_EVERY_MS) return
-        readAt = now
+        if (!force) {
+            // By identity: the same profile taken up again is a new scope, read at once.
+            if (waitingFor === scope) return
+            waitingFor = scope
+            try {
+                delay((readAt + READ_EVERY_MS - clock()).coerceIn(0, READ_EVERY_MS))
+            } finally {
+                if (waitingFor === scope) waitingFor = null
+            }
+            if (_scope.value !== scope) return
+        }
+        readAt = clock()
         writes.withLock {
             val read = try {
                 api.threads(name(scope))
@@ -275,8 +290,8 @@ class ThreadsRepository(
     private fun requireScope(): Scope = _scope.value ?: throw ThreadActionException("Not connected to a gateway.")
 
     companion object {
-        /** How often a list refresh may read the threads again; another device's change shows within this. */
-        const val READ_EVERY_MS = 10_000L
+        /** How often list refreshes may read the threads again; another device's change shows within this. */
+        const val READ_EVERY_MS = 30_000L
 
         /** The highest number tried after a taken name. */
         private const val MAX_SUFFIX = 9

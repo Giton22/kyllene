@@ -21,6 +21,7 @@ import dev.hermeskotlin.core.chat.ChatLinks
 import dev.hermeskotlin.core.chat.DraftStore
 import dev.hermeskotlin.core.chat.SessionWatcher
 import dev.hermeskotlin.core.sessions.ActiveSessions
+import dev.hermeskotlin.core.sessions.LaunchProfile
 import dev.hermeskotlin.core.sessions.SeenStore
 import io.ktor.util.date.getTimeMillis
 import dev.hermeskotlin.core.chat.LastChatStore
@@ -140,7 +141,8 @@ val coreModule = module {
     }
     single { ToolRiskStore(get()) }
     single { OfflineCache(get<OfflineDatabase>().dao(), get()) { getTimeMillis() } }
-    single { ActiveSessions(get(), get(), profiles = get()) }
+    single { LaunchProfile(get()) }
+    single { ActiveSessions(get(), get(), profiles = get(), launchProfile = get()) }
     single { BotReplyThreadJournal(get()) }
     single { ChatHost(get(), get(), get(), get(), get(), get(), active = get(), replyThreadJournal = get()) }
     single(createdAtStart = true) { AttentionTracker(get(), get(), get(), get()) }

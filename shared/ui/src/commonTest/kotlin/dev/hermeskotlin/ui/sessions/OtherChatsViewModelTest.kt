@@ -30,6 +30,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.test.TestScope
@@ -74,6 +75,9 @@ class OtherChatsViewModelTest {
     /** How often the chat list was read. */
     private var listReads = 0
 
+    /** How long a read of it takes. */
+    private var listTakesMs = 0L
+
     private val titles = mutableMapOf<String, String>()
     private val readAt = mutableMapOf<String, Double>()
     private var transcript: String? = null
@@ -110,6 +114,10 @@ class OtherChatsViewModelTest {
         override suspend fun close(code: Short, reason: String) {
             inbound.close()
         }
+
+        fun chatsChanged() {
+            inbound.trySend("""{"jsonrpc":"2.0","method":"event","params":{"type":"sessions.changed","payload":{}}}""")
+        }
     }
 
     private fun TestScope.viewModel(socket: FakeSocket = FakeSocket()): OtherChatsViewModel {
@@ -120,6 +128,7 @@ class OtherChatsViewModelTest {
             when {
                 path == "/api/sessions" -> {
                     listReads++
+                    delay(listTakesMs)
                     respond(
                         activity.entries.joinToString(",", """{"sessions":[""", """],"total":${activity.size}}""") { (id, at) ->
                             """{"id":"$id","title":"${titles[id] ?: id.uppercase()}","last_active":$at,"last_read_at":${readAt[id]}}"""
@@ -161,7 +170,7 @@ class OtherChatsViewModelTest {
         // In the background: the gateway's live list is asked every 10 s while anything collects it, so these
         // would never let the test run idle.
         val scope = CoroutineScope(backgroundScope.coroutineContext)
-        val connection = GatewayConnection(auth, { _, _ -> socket }, scope)
+        connection = GatewayConnection(auth, { _, _ -> socket }, scope)
         connection.start(gateway.gatewayUrl)
         val attention = AttentionTracker(connection, ChatHost(connection, SessionsApi(client), scope), ActiveSessions(connection, scope), scope)
         sessions = SessionsViewModel(
@@ -181,6 +190,9 @@ class OtherChatsViewModelTest {
 
     /** The sidebar's list, which [viewModel] reads: bound, read again and switched to the archive here. */
     private lateinit var sessions: SessionsViewModel
+
+    /** The link [viewModel] opened. */
+    private lateinit var connection: GatewayConnection
 
     /**
      * Bound, with "Alerts for other chats" on ([banner] too, unless said) and the chat "a" on screen, past the
@@ -780,6 +792,25 @@ class OtherChatsViewModelTest {
             advanceTimeBy(SETTLED)
             assertTrue(listReads > reads + 1)
         }
+    }
+
+    @Test
+    fun aReplyThatCameWhileOutOfSightIsNoBannerOnTheWayBack() = runTest(dispatcher) {
+        val socket = FakeSocket()
+        val vm = watching(socket)
+        vm.setChatShown(false)
+        connection.setIdle(true)
+        // Nothing is read out of sight, so the list from a few seconds ago doesn't have the reply.
+        activity["b"] = LOOKED + 100
+        socket.chatsChanged()
+        advanceTimeBy(5_000)
+        // Longer than the watch takes to settle.
+        listTakesMs = 5_000
+        connection.setIdle(false)
+        vm.setChatShown(true)
+        advanceTimeBy(20_000)
+        assertEquals(SessionsBadge(replies = 1), vm.badge.value)
+        assertNull(vm.banner.value)
     }
 
     @Test

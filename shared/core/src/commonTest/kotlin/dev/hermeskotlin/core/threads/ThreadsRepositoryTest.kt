@@ -13,6 +13,10 @@ import io.ktor.client.engine.mock.toByteArray
 import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
@@ -24,6 +28,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class ThreadsRepositoryTest {
 
     /** Everything sent, in order: `PATCH <id> <body>` for a REST change, the method name for a socket call. */
@@ -45,6 +50,7 @@ class ThreadsRepositoryTest {
         /** Answers every other socket call; null falls through to the defaults. */
         rpc: (FakeGateway.Call) -> String? = { null },
         startInstruction: String? = null,
+        clock: () -> Long = { 1_000_000 },
     ): ThreadsRepository {
         val gateway = FakeGateway(scope, reconnects = false)
         gateway.answer = { call ->
@@ -79,7 +85,7 @@ class ThreadsRepositoryTest {
             }
         }
         val connection = gateway.start()
-        return ThreadsRepository(ThreadsApi(connection), SessionsApi(gateway.client), ProfilesApi(gateway.client), lastChats, { startInstruction }) { seconds ->
+        return ThreadsRepository(ThreadsApi(connection), SessionsApi(gateway.client), ProfilesApi(gateway.client), lastChats, { startInstruction }, clock) { seconds ->
             if (seconds) "2026-10-13 09:30:15" else "2026-10-13 09:30"
         }.also { it.bind(URL, "work") }
     }
@@ -92,6 +98,41 @@ class ThreadsRepositoryTest {
         repo.refresh(force = true)
         assertEquals(listOf("Misc", "Work"), repo.threads.value.map { it.name })
         assertEquals("/srv/work", repo.threads.value[1].cwd)
+    }
+
+    @Test
+    fun listReadsReadTheThreadsAtASteadyPaceAndTheLastOneIsNotSkipped() = runTest {
+        val repo = repository(backgroundScope, clock = { 1_000_000 + testScheduler.currentTime })
+        fun reads() = sent.count { it == "profiles.list" }
+        repo.refresh()
+        assertEquals(1, reads())
+
+        // The list is read every 5 s for a while; another device makes a thread just before the last time.
+        repeat(5) {
+            advanceTimeBy(5_000)
+            backgroundScope.launch { repo.refresh() }
+        }
+        stored = """{"threads":[{"id":"t3","name":"New","sessionId":"s3"}]}"""
+        runCurrent()
+        assertEquals(1, reads())
+        advanceTimeBy(5_001)
+        assertEquals(2, reads())
+        assertEquals(listOf("New"), repo.threads.value.map { it.name })
+        advanceTimeBy(60_000)
+        assertEquals(2, reads())
+    }
+
+    @Test
+    fun aProfileTakenUpAgainReadsItsThreadsAtOnce() = runTest {
+        val repo = repository(backgroundScope, clock = { 1_000_000 + testScheduler.currentTime })
+        repo.refresh()
+        backgroundScope.launch { repo.refresh() }
+        advanceTimeBy(1_000)
+        repo.bind(URL, null)
+        repo.bind(URL, "work")
+        assertTrue(repo.threads.value.isEmpty())
+        repo.refresh()
+        assertEquals(listOf("Misc", "Work"), repo.threads.value.map { it.name })
     }
 
     @Test

@@ -31,6 +31,8 @@ import dev.hermeskotlin.core.sessions.SessionListFilter
 import dev.hermeskotlin.core.sessions.CRON_SOURCE
 import dev.hermeskotlin.core.sessions.ChatListGatewayFilter
 import dev.hermeskotlin.core.sessions.ChatListPrefsStore
+import dev.hermeskotlin.core.sessions.ChatsChange
+import dev.hermeskotlin.core.sessions.LaunchProfile
 import dev.hermeskotlin.core.sessions.SessionSummary
 import dev.hermeskotlin.core.sessions.SessionsApi
 import dev.hermeskotlin.core.threads.ChatThread
@@ -59,12 +61,14 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.time.Clock
 import dev.hermeskotlin.ui.resources.*
 import org.jetbrains.compose.resources.StringResource
@@ -207,8 +211,9 @@ sealed interface ListRead {
 }
 
 /**
- * Stored-session browser: list (REST, paged), search, and row actions. Refetches when the gateway
- * broadcasts `sessions.changed` / `session.title`, and after each reconnect (events may have been missed).
+ * Stored-session browser: list (REST, paged), search, and row actions. Refetches after the gateway
+ * broadcasts `sessions.changed` / `session.title` ([followListChanges]), and after each reconnect (events may
+ * have been missed).
  * Marks chats waiting on the user ([AttentionTracker]) and ones with a reply not yet read ([SeenStore]).
  */
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -230,6 +235,8 @@ class SessionsViewModel(
     private val files: MediaApi? = null,
     /** Saves the filters and order for the next launch, and reads them back. */
     private val listPrefs: ChatListPrefsStore? = null,
+    /** Tells the gateway's own profile by name, for a list of it; without it every named change counts as its. */
+    private val launchProfile: LaunchProfile? = null,
 ) : ViewModel() {
 
     /** Stamps an archive's undo offer, so it runs out on time even if the screen goes and comes back. */
@@ -403,6 +410,12 @@ class SessionsViewModel(
         .flatMapLatest { scope -> scope?.let { (url, profile) -> drafts.chatsWithDrafts(url, profile) } ?: flowOf(emptySet()) }
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptySet())
 
+    /** What moved on the gateway and no read of the list has been asked for since; null when nothing did. */
+    private val listChange = MutableStateFlow<ChatsChange?>(null)
+
+    /** The changes the read under way covers. They are done with only once it brings the rows ([load]). */
+    private var beingRead: ChatsChange? = null
+
     init {
         observeServerChanges()
         observeSearch()
@@ -529,6 +542,9 @@ class SessionsViewModel(
         val newGateway = this.gateway != gateway
         this.gateway = gateway
         this.profile = profile
+        // The last list's changes; this one is read now.
+        listChange.value = null
+        beingRead = null
         bound.value = gateway.gatewayUrl to profile
         threadsRepo.bind(gateway.gatewayUrl, profile)
         // The order and switches picked stay across a gateway or profile; the source and model filters were of the
@@ -575,7 +591,55 @@ class SessionsViewModel(
     fun refresh() = load(refresh = true)
 
     /** Background refetch without the spinner, e.g. when the list becomes visible again. */
-    fun refreshQuietly() = reloadUnlessBulk()
+    fun refreshQuietly() {
+        // A read on its way that no change came after brings the same rows; over again, they'd only come later.
+        // Not for the archive: asking for it is also what has the recent chats read alongside.
+        val reading = loadJob?.isActive == true && !_state.value.loadingMore && _state.value.filter == SessionListFilter.Recent
+        if (reading && listChange.value == null && connection.state.value is ConnectionState.Connected) {
+            // Should it be lost, the rows asked for here are still to be read.
+            beingRead = beingRead ?: ChatsChange.Unnamed
+            return
+        }
+        reloadUnlessBulk()
+    }
+
+    /** The rows may be behind the gateway: a change waits to be read, or a read is still on its way. */
+    internal val listBehind: Boolean get() = listChange.value != null || loadJob?.isActive == true
+
+    /**
+     * Reads the list again for each change on the gateway, at most every [LIST_OPEN_EVERY_MS] while it shows and
+     * [LIST_CLOSED_EVERY_MS] while it doesn't: a working agent reports one every 2 s, and each read is a whole page.
+     * One that comes while the list is being read waits for that read instead of starting it over, or on a slow link
+     * the rows would never arrive. A read that fails leaves its changes to be read again, whoever asked for it (the
+     * list opening, the user coming back). Out of sight ([GatewayConnection.idle]) nothing is read until the user is
+     * back. Starts afresh for each list bound, so one doesn't wait out the pace of the last.
+     */
+    private suspend fun followListChanges() {
+        while (true) {
+            listChange.first { it != null }
+            delay(CHANGE_SETTLE_MS)
+            connection.idle.first { !it }
+            loadJob?.join()
+            // None left: the read just waited for was asked after the change.
+            val change = listChange.value ?: continue
+            if (!mayBeListed(change)) {
+                listChange.compareAndSet(change, null)
+                continue
+            }
+            reloadUnlessBulk()
+            loadJob?.join()
+            // Lost with the link gone too: nothing to ask until it is back.
+            if (listChange.value != null) connection.state.first { it is ConnectionState.Connected }
+            delay(LIST_OPEN_EVERY_MS)
+            withTimeoutOrNull(LIST_CLOSED_EVERY_MS - LIST_OPEN_EVERY_MS) { visible.first { it } }
+        }
+    }
+
+    private suspend fun mayBeListed(change: ChatsChange): Boolean {
+        val socket = connection.state.value as? ConnectionState.Connected
+        val launch = if (profile == null && change.names != null && socket != null) launchProfile?.on(socket) else null
+        return change.mayBeOf(profile, launch)
+    }
 
     /**
      * A reload nobody asked for (a list event, a reconnect, the list showing again): held until a bulk action's
@@ -1434,6 +1498,8 @@ class SessionsViewModel(
         val filter = _state.value.filter
         // This may cancel a page fetch mid-flight, which would otherwise leave its spinner up for good.
         loadJob?.cancel()
+        // Those of a read cut short here are this one's too.
+        beingRead = listChange.getAndUpdate { null }?.plus(beingRead) ?: beingRead
         _state.update { (if (refresh) it.copy(refreshing = true) else it.copy(loading = it.sessions.isEmpty())).copy(loadingMore = false) }
         // Pull to refresh asks at once; a change from the gateway waits its turn.
         if (filter == SessionListFilter.Recent) loadProjects(force = forceProjects)
@@ -1459,6 +1525,10 @@ class SessionsViewModel(
             val result = api.list(url, limit = limit, filter = filter, profile = profile)
             val rows = (result as? ApiResult.Success)?.value?.sessions?.filter(filter::shows)
             if (rows != null) cache?.saveList(url, profile, filter, rows)
+            // No answer to go by: what this read was for is still to be read. Settled only once the rows are saved:
+            // until then another read can still cut this one short.
+            if (result is ApiResult.Unavailable || result is ApiResult.RateLimited) beingRead?.let { lost -> listChange.update { lost + it } }
+            beingRead = null
             if (result is ApiResult.Success && filter == SessionListFilter.Recent) {
                 threadsRepo.noteRows(url, profile, result.value.sessions)
                 // Threads come over the socket; another device may have changed them.
@@ -1493,16 +1563,13 @@ class SessionsViewModel(
         _listReads.tryEmit(ListRead.Asked(url, profile, filter))
     }
 
-    @OptIn(FlowPreview::class)
     private fun observeServerChanges() {
         viewModelScope.launch {
-            connection.events
-                .filter { it.type in REFRESH_EVENTS }
-                .debounce(400)
-                .collect {
-                    reloadUnlessBulk()
-                }
+            connection.events.filter { it.type in REFRESH_EVENTS }.collect { event ->
+                listChange.update { ChatsChange.of(event) + it }
+            }
         }
+        viewModelScope.launch { bound.collectLatest { if (it != null) followListChanges() } }
         // Projects come over the socket, which may connect after the list (REST) has loaded.
         viewModelScope.launch {
             connection.state.map { it is ConnectionState.Connected }.distinctUntilChanged().filter { it }.collect {
@@ -1517,7 +1584,11 @@ class SessionsViewModel(
             connection.state.collect { state ->
                 val connected = state is ConnectionState.Connected
                 if (!connected) _listReads.tryEmit(ListRead.Stale)
-                if (connected && !wasConnected) reloadUnlessBulk()
+                // Whatever happened meanwhile sent no event here. Out of sight it waits for the user.
+                if (connected && !wasConnected) {
+                    listChange.value = ChatsChange.Unnamed
+                    if (!connection.idle.value) reloadUnlessBulk()
+                }
                 wasConnected = connected
             }
         }
@@ -1556,6 +1627,15 @@ class SessionsViewModel(
 
     private companion object {
         val REFRESH_EVENTS = setOf("sessions.changed", "session.title")
+
+        /** Changes come in bursts (a turn's end and the title it gives); one read covers them. */
+        const val CHANGE_SETTLE_MS = 400L
+
+        /** How often a run of changes reads the list while it shows; its running marks don't wait for this. */
+        const val LIST_OPEN_EVERY_MS = 5_000L
+
+        /** The same while it is closed: only the badge and banner for other chats read it then, and opening it reads it. */
+        const val LIST_CLOSED_EVERY_MS = 10_000L
         const val MIN_QUERY = 2
 
         /** The gateway's reason (`data.reason`) for refusing a workspace move whose chat has a turn running. */

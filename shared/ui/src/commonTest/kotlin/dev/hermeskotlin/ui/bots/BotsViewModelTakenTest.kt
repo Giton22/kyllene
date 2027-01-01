@@ -694,6 +694,32 @@ class BotsViewModelTakenTest {
     }
 
     @Test
+    fun aRunOfChangesReadsTheRosterAtASteadyPace() = runTest(dispatcher, timeout = 10.seconds) {
+        val socket = RaceGateway(CoroutineScope(dispatcher), authority = false, fixedRoster = """{"profiles":[{"name":"work"}],"bot_mode_protocol":true}""")
+        val vm = viewModel(socket)
+        vm.bind(gateway.gatewayUrl)
+        vm.state.first { it.all.size == 1 }
+        vm.setVisible(true)
+        vm.setMode(dev.hermeskotlin.core.bots.SidebarMode.Bots, remember = false)
+        delay(20_000)
+        val before = socket.sent("profiles.list").size
+
+        // A working bot changes its chat every 2 s, for a minute; the 30 s poll goes on besides.
+        repeat(30) {
+            socket.emit("sessions.changed")
+            delay(2_000)
+        }
+        val reads = socket.sent("profiles.list").size - before
+        assertTrue(reads in 11..15, "$reads reads in a minute")
+
+        socket.fixedRoster = """{"profiles":[{"name":"work"},{"name":"home"}],"bot_mode_protocol":true}"""
+        socket.emit("sessions.changed")
+        delay(5_900)
+        assertEquals(2, vm.state.value.all.size)
+        vm.setVisible(false)
+    }
+
+    @Test
     fun cronChangedWhileIdleRefreshesRoutinesOnReturnOutsideBotsTab() = runTest(dispatcher, timeout = 10.seconds) {
         val socket = RaceGateway(CoroutineScope(dispatcher), authority = false, fixedRoster = """{"profiles":[{"name":"work"}],"bot_mode_protocol":true}""")
         lateinit var connection: GatewayConnection

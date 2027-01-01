@@ -12,6 +12,7 @@ import dev.hermeskotlin.core.chat.DraftStore
 import dev.hermeskotlin.core.chat.LastChatStore
 import dev.hermeskotlin.core.sessions.ActiveSessions
 import dev.hermeskotlin.core.sessions.CaughtUp
+import dev.hermeskotlin.core.sessions.LaunchProfile
 import dev.hermeskotlin.core.sessions.SeenStore
 import dev.hermeskotlin.core.connection.GatewayConnection
 import dev.hermeskotlin.core.rpc.RpcTransport
@@ -22,6 +23,7 @@ import dev.hermeskotlin.core.profiles.ProfilesApi
 import dev.hermeskotlin.core.cache.InMemoryOfflineDao
 import dev.hermeskotlin.core.cache.OfflineCache
 import dev.hermeskotlin.core.cache.PlainSealer
+import dev.hermeskotlin.core.cache.Sealer
 import kotlin.coroutines.EmptyCoroutineContext
 import dev.hermeskotlin.core.sessions.ChatListGatewayFilter
 import dev.hermeskotlin.core.sessions.ChatListPrefsStore
@@ -44,13 +46,16 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
+import kotlinx.io.IOException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
@@ -193,7 +198,309 @@ class SessionsViewModelTest {
             cache,
             MediaApi(client),
             listPrefs = listPrefs,
+            launchProfile = LaunchProfile(ProfilesApi(client)),
         )
+    }
+
+    /** Pushes a change every 2 s for a minute, as a gateway with a working agent does. */
+    private suspend fun TestScope.aMinuteOfChanges(socket: LiveGateway, payload: String = "{}") = repeat(30) {
+        socket.pushEvent("sessions.changed", payload)
+        advanceTimeBy(2_000)
+    }
+
+    @Test
+    fun aRunOfChangesReadsTheListAtASteadyPaceAndTheLastOneIsRead() = runTest(dispatcher) {
+        val socket = LiveGateway(emptyMap())
+        val reads = mutableListOf<Int>()
+        var title = "Old"
+        val vm = viewModel(socket = socket, listLimits = reads, rowsNow = { """{"id":"a","title":"$title"}""" })
+        vm.bind(gateway)
+        vm.awaitLoaded()
+        vm.setVisible(true)
+        advanceTimeBy(20_000)
+
+        reads.clear()
+        // The first change of a run shows at once.
+        title = "First"
+        socket.pushEvent("sessions.changed")
+        advanceTimeBy(500)
+        assertEquals("First", vm.state.value.sessions.single().title)
+        aMinuteOfChanges(socket)
+        assertTrue(reads.size in 10..13, "open: ${reads.size} reads in a minute")
+        title = "Last"
+        socket.pushEvent("sessions.changed")
+        advanceTimeBy(5_500)
+        assertEquals("Last", vm.state.value.sessions.single().title)
+
+        vm.setVisible(false)
+        advanceTimeBy(20_000)
+        reads.clear()
+        aMinuteOfChanges(socket)
+        assertTrue(reads.size in 5..7, "closed: ${reads.size} reads in a minute")
+    }
+
+    @Test
+    fun aChangeWhileTheListIsBeingReadWaitsForItInsteadOfStartingItOver() = runTest(dispatcher) {
+        val socket = LiveGateway(emptyMap())
+        val reads = mutableListOf<Int>()
+        var slow = false
+        var asked = 0
+        // A link on which a page takes longer than the next change.
+        val vm = viewModel(
+            socket = socket, listLimits = reads, beforeList = { if (slow) { asked++; delay(7_000) } },
+            rowsNow = { """{"id":"a","title":"Read ${reads.size}"}""" },
+        )
+        vm.bind(gateway)
+        vm.awaitLoaded()
+        vm.setVisible(true)
+        advanceTimeBy(20_000)
+
+        reads.clear()
+        slow = true
+        aMinuteOfChanges(socket)
+        assertTrue(reads.size >= 4, "only ${reads.size} of $asked reads came through")
+        assertTrue(asked - reads.size <= 1, "$asked asked, ${reads.size} finished")
+    }
+
+    @Test
+    fun aChangeDuringTheUsersOwnRefreshDoesNotStartItOver() = runTest(dispatcher) {
+        val socket = LiveGateway(emptyMap())
+        var slow = false
+        var title = "Old"
+        val vm = viewModel(socket = socket, beforeList = { if (slow) delay(7_000) }, rowsNow = { """{"id":"a","title":"$title"}""" })
+        vm.bind(gateway)
+        vm.awaitLoaded()
+        vm.setVisible(true)
+        advanceTimeBy(20_000)
+
+        slow = true
+        title = "New"
+        vm.refresh()
+        advanceTimeBy(1_000)
+        socket.pushEvent("sessions.changed")
+        // The refresh was asked 7.5 s ago; started over at the change, it would still be out.
+        advanceTimeBy(6_500)
+        assertEquals("New", vm.state.value.sessions.single().title)
+    }
+
+    @Test
+    fun outOfSightTheListWaitsForTheUserToComeBack() = runTest(dispatcher) {
+        val socket = LiveGateway(emptyMap())
+        val reads = mutableListOf<Int>()
+        lateinit var connection: GatewayConnection
+        val vm = viewModel(socket = socket, listLimits = reads, onConnection = { connection = it })
+        vm.bind(gateway)
+        vm.awaitLoaded()
+        advanceTimeBy(20_000)
+
+        connection.setIdle(true)
+        reads.clear()
+        aMinuteOfChanges(socket)
+        assertEquals(0, reads.size)
+        connection.setIdle(false)
+        advanceTimeBy(1_000)
+        assertEquals(1, reads.size)
+    }
+
+    @Test
+    fun aChangeInAnotherProfileDoesNotReadThisOnesList() = runTest(dispatcher) {
+        val socket = LiveGateway(emptyMap())
+        val reads = mutableListOf<Int>()
+        val vm = viewModel(socket = socket, listLimits = reads)
+        // The launch profile, which the gateway calls "default".
+        vm.bind(gateway)
+        vm.awaitLoaded()
+        advanceTimeBy(20_000)
+        reads.clear()
+        aMinuteOfChanges(socket, """{"profiles":["work"]}""")
+        assertEquals(0, reads.size)
+        socket.pushEvent("sessions.changed", """{"profiles":["default","work"]}""")
+        advanceTimeBy(500)
+        assertEquals(1, reads.size)
+
+        vm.bind(gateway, profile = "work")
+        vm.awaitLoaded()
+        advanceTimeBy(20_000)
+        reads.clear()
+        socket.pushEvent("sessions.changed", """{"profiles":["default"]}""")
+        advanceTimeBy(15_000)
+        assertEquals(0, reads.size)
+        socket.pushEvent("sessions.changed", """{"profiles":["work"]}""")
+        advanceTimeBy(500)
+        assertEquals(1, reads.size)
+    }
+
+    @Test
+    fun aChangeWhoseReadWasLostIsReadOnceTheListAnswers() = runTest(dispatcher) {
+        val socket = LiveGateway(emptyMap())
+        var lost = false
+        var title = "Old"
+        val vm = viewModel(
+            socket = socket, rowsNow = { """{"id":"a","title":"$title"}""" },
+            beforeList = { if (lost) throw IOException("no route") },
+        )
+        vm.bind(gateway)
+        vm.awaitLoaded()
+        advanceTimeBy(20_000)
+
+        lost = true
+        title = "New"
+        socket.pushEvent("sessions.changed")
+        advanceTimeBy(1_000)
+        assertEquals("Old", vm.state.value.sessions.single().title)
+        lost = false
+        advanceTimeBy(11_000)
+        assertEquals("New", vm.state.value.sessions.single().title)
+    }
+
+    /** A list that shows [title] unless a read of it is [lost] on the way, and the link it hears changes on. */
+    private inner class FlakyList(var title: String = "Old", var lost: Boolean = false, var takesMs: Long = 0, var savingTakesMs: Long = 0) {
+        lateinit var socket: LiveGateway
+        lateinit var connection: GatewayConnection
+        val vm = viewModel(
+            // A new socket for each connection, so a dropped link comes back.
+            socket = object : RpcTransport {
+                override val incoming get() = LiveGateway(emptyMap()).also { socket = it }.incoming
+                override suspend fun send(text: String) = socket.send(text)
+                override suspend fun close(code: Short, reason: String) = socket.close(code, reason)
+            },
+            rowsNow = { """{"id":"a","title":"$title"}""" }, onConnection = { connection = it },
+            beforeList = {
+                delay(takesMs)
+                if (lost) throw IOException("no route")
+            },
+            cache = OfflineCache(InMemoryOfflineDao(), object : Sealer by PlainSealer {
+                override suspend fun seal(plain: String): ByteArray {
+                    delay(savingTakesMs)
+                    return PlainSealer.seal(plain)
+                }
+            }, EmptyCoroutineContext) { 7_000L },
+        )
+        val shown get() = vm.state.value.sessions.single().title
+
+        fun change(to: String) {
+            title = to
+            socket.pushEvent("sessions.changed")
+        }
+    }
+
+    private suspend fun TestScope.flakyList(open: Boolean) = FlakyList().apply {
+        vm.bind(gateway)
+        vm.awaitLoaded()
+        vm.setVisible(open)
+        advanceTimeBy(20_000)
+    }
+
+    @Test
+    fun aChangeIsStillReadWhenTheReadOnOpeningTheListIsLost() = runTest(dispatcher) {
+        val list = flakyList(open = true)
+        list.change("First")
+        advanceTimeBy(2_000)
+        assertEquals("First", list.shown)
+        // Within the pace, so it still waits when the list is opened over it.
+        list.change("Last")
+        advanceTimeBy(100)
+        list.lost = true
+        list.vm.refreshQuietly()
+        advanceTimeBy(200)
+        list.lost = false
+        advanceTimeBy(11_000)
+        assertEquals("Last", list.shown)
+    }
+
+    @Test
+    fun aChangeFromOutOfSightIsStillReadWhenTheReadOnReturningIsLost() = runTest(dispatcher) {
+        val list = flakyList(open = false)
+        list.change("First")
+        advanceTimeBy(3_000)
+        list.connection.setIdle(true)
+        list.change("Last")
+        advanceTimeBy(2_000)
+        list.lost = true
+        list.connection.setIdle(false)
+        list.vm.setVisible(true)
+        list.vm.refreshQuietly()
+        advanceTimeBy(1_000)
+        list.lost = false
+        advanceTimeBy(11_000)
+        assertEquals("Last", list.shown)
+    }
+
+    @Test
+    fun theListOpenedDuringAReadThatIsLostIsReadAgain() = runTest(dispatcher) {
+        val list = flakyList(open = false)
+        list.takesMs = 1_000
+        list.title = "Last"
+        list.lost = true
+        list.vm.refreshQuietly()
+        advanceTimeBy(500)
+        // Opened while that read is out: it does for both, unless it fails.
+        list.vm.setVisible(true)
+        list.vm.refreshQuietly()
+        advanceTimeBy(1_000)
+        assertEquals("Old", list.shown)
+        list.lost = false
+        advanceTimeBy(12_000)
+        assertEquals("Last", list.shown)
+    }
+
+    @Test
+    fun aChangeIsStillReadWhenItsReadIsCutShortByOneThatIsLost() = runTest(dispatcher) {
+        val list = flakyList(open = true)
+        list.takesMs = 3_000
+        list.change("Last")
+        advanceTimeBy(1_000)
+        // The user pulls to refresh while the change is being read.
+        list.lost = true
+        list.vm.refresh()
+        advanceTimeBy(3_500)
+        assertEquals("Old", list.shown)
+        list.lost = false
+        advanceTimeBy(15_000)
+        assertEquals("Last", list.shown)
+    }
+
+    @Test
+    fun aChangeIsStillReadWhenItsRowsAreCutShortOnTheWayToTheListByAReadThatIsLost() = runTest(dispatcher) {
+        val list = flakyList(open = true)
+        list.savingTakesMs = 3_000
+        list.change("Last")
+        advanceTimeBy(1_000)
+        // Read, but still being kept on the device: the list doesn't show it yet.
+        assertEquals("Old", list.shown)
+        list.lost = true
+        list.vm.refresh()
+        advanceTimeBy(500)
+        list.lost = false
+        advanceTimeBy(15_000)
+        assertEquals("Last", list.shown)
+    }
+
+    @Test
+    fun whatHappenedWhileTheLinkWasDownIsStillReadWhenTheReadOnReconnectIsLost() = runTest(dispatcher) {
+        val list = flakyList(open = true)
+        list.title = "Last"
+        list.lost = true
+        list.socket.close(1000, "")
+        // The link is back after a second.
+        advanceTimeBy(1_500)
+        assertEquals("Old", list.shown)
+        list.lost = false
+        advanceTimeBy(11_000)
+        assertEquals("Last", list.shown)
+    }
+
+    @Test
+    fun theFirstChangeInAProfileJustTakenUpDoesNotWaitOutTheLastOnesPace() = runTest(dispatcher) {
+        val list = flakyList(open = true)
+        list.change("First")
+        advanceTimeBy(1_000)
+        list.vm.bind(gateway, profile = "work")
+        list.vm.awaitLoaded()
+        advanceTimeBy(1_000)
+        list.change("Last")
+        advanceTimeBy(500)
+        assertEquals("Last", list.shown)
     }
 
     @Test
@@ -350,8 +657,8 @@ class SessionsViewModelTest {
             inbound.close()
         }
 
-        fun pushEvent(type: String) {
-            inbound.trySend("""{"jsonrpc":"2.0","method":"event","params":{"type":"$type","payload":{}}}""")
+        fun pushEvent(type: String, payload: String = "{}") {
+            inbound.trySend("""{"jsonrpc":"2.0","method":"event","params":{"type":"$type","payload":$payload}}""")
         }
     }
 
