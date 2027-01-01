@@ -116,6 +116,34 @@ class ChatViewModelTest {
     }
 
     @Test
+    fun boardFillsOnlyAnEmptyComposerWithoutSendingOrChangingChats() = runTest(dispatcher) {
+        val (vm, _) = viewModel {
+            when (it) {
+                "session.resume" -> """{"session_id":"rt1","running":false}"""
+                "prompt.submit" -> """{"status":"queued"}"""
+                else -> null
+            }
+        }
+        connection.start(gateway.gatewayUrl)
+        connection.state.first { it is ConnectionState.Connected }
+        val target = ChatTarget(gateway, "s1", "Chat")
+        vm.open(target)
+        val files = vm.transcript.first { it.state.runtimeSessionId == "rt1" }.widgetFiles
+        val action = assertNotNull(files?.boardAction)
+        fun draft(text: String) = action(assertNotNull(BoardPrompt.parse("draft\n$text")))
+        assertEquals("drafted", draft("Explore in detail"))
+        assertEquals("Explore in detail", vm.composer.text.toString())
+        assertEquals(vm.composer.text.length, vm.composer.selection.start)
+        vm.composer.setTextAndPlaceCursorAtEnd("My own text")
+        assertEquals("failed", draft("Another"))
+        assertEquals("My own text", vm.composer.text.toString())
+        vm.open(target.copy(storedSessionId = "s2"))
+        assertEquals("closed", draft("Wrong chat"))
+        runCurrent()
+        assertTrue(sent.none { "prompt.submit" in it || "session.steer" in it })
+    }
+
+    @Test
     fun dismissFailedSendIgnoresRetiredOwnersAndPromptsFromADifferentChat() = runTest(dispatcher) {
         val (vm, host) = viewModel(answer = {
             when (it) {

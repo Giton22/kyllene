@@ -28,6 +28,7 @@ import com.composeunstyled.theme.Theme
 import dev.hermeskotlin.core.chat.ReplyMedia
 import dev.hermeskotlin.core.media.FileText
 import dev.hermeskotlin.core.media.GatewayFile
+import dev.hermeskotlin.core.plugins.GenUiPage
 import dev.hermeskotlin.designsystem.accent
 import dev.hermeskotlin.designsystem.components.handCursor
 import dev.hermeskotlin.designsystem.background
@@ -51,6 +52,8 @@ internal data class WidgetFiles(
     val load: suspend (GatewayFile) -> FileLoad,
     val download: suspend (GatewayFile) -> FileDownload,
     val cache: WidgetPreviewCache = WidgetPreviewCache(),
+    val loadGenUi: (suspend (String) -> GenUiPage)? = null,
+    val boardAction: BoardAction? = null,
 )
 
 internal data class WidgetPreviewKey(val messageKey: String, val file: GatewayFile)
@@ -117,6 +120,21 @@ internal fun InlineWidget(item: ReplyMedia, file: GatewayFile, files: WidgetFile
     key(files.identity, files.cache, previewKey) { WidgetFrame(item, file, files, previewKey) }
 }
 
+// GenUI prunes old phone pages and may suffix their names to avoid overwriting a user's file.
+private val phonePageName = Regex("""([0-9a-f]{8})(?:-(?:[2-9]|1[0-9]|20))?\.html""")
+
+internal fun recoverableBoardId(file: GatewayFile, problem: FileProblem?): String? {
+    if (problem != FileProblem.Missing && problem != FileProblem.WidgetTooBig &&
+        problem != FileProblem.TooLargeToPreview
+    ) return null
+    return phoneBoardId(file)
+}
+
+internal fun phoneBoardId(file: GatewayFile): String? {
+    if (file.line != null || file.folder.substringAfterLast('/') != "genui-boards") return null
+    return phonePageName.matchEntire(file.name)?.groupValues?.get(1)
+}
+
 @Composable
 private fun WidgetFrame(item: ReplyMedia, file: GatewayFile, files: WidgetFiles, previewKey: WidgetPreviewKey) {
     var attempt by remember { mutableIntStateOf(0) }
@@ -133,12 +151,21 @@ private fun WidgetFrame(item: ReplyMedia, file: GatewayFile, files: WidgetFiles,
             }
         }
     }
-    fun css(color: Color) = cssColor(color.toArgb())
-    val theme = WidgetTheme(
-        css(Theme[colors][text]), css(Theme[colors][textTertiary]), css(Theme[colors][accent]),
-        css(Theme[colors][stroke]), css(Theme[colors][surface]), Theme[colors][background].luminance() < 0.5f,
-        Theme[typography][bodySmall].fontSize.value * LocalDensity.current.fontScale,
-    )
+    val boardId = recoverableBoardId(file, loadProblem)
+    if (boardId != null && files.loadGenUi != null) {
+        GenUiBoard(boardId, files.loadGenUi)
+        return
+    }
+    if (phoneBoardId(file) != null && failed == null && loadProblem == null) {
+        val page = preview
+        if (page == null) {
+            Box(Modifier.fillMaxWidth().height(160.dp), contentAlignment = Alignment.Center) { Spinner() }
+        } else {
+            GenUiContent(page.text, files.cache, previewKey) { failed = it }
+        }
+        return
+    }
+    val theme = currentWidgetTheme()
     InlineFilePreviewFrame(item, maxWidth = READING_WIDTH, download = { downloadWidget(files, file) }) {
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             val width = maxWidth
@@ -177,6 +204,16 @@ private fun WidgetFrame(item: ReplyMedia, file: GatewayFile, files: WidgetFiles,
                 }.padding(12.dp))
         }
     }
+}
+
+@Composable
+internal fun currentWidgetTheme(): WidgetTheme {
+    fun css(color: Color) = cssColor(color.toArgb())
+    return WidgetTheme(
+        css(Theme[colors][text]), css(Theme[colors][textTertiary]), css(Theme[colors][accent]),
+        css(Theme[colors][stroke]), css(Theme[colors][surface]), Theme[colors][background].luminance() < 0.5f,
+        Theme[typography][bodySmall].fontSize.value * LocalDensity.current.fontScale,
+    )
 }
 
 @Composable

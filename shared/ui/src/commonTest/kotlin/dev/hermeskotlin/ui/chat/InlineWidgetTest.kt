@@ -20,6 +20,33 @@ class InlineWidgetTest {
     private val theme = WidgetTheme("#111111", "#222222", "#333333", "#444444", "#555555", false, 16f)
 
     @Test
+    fun boardActionsRequireBothAnAndroidBoardAndAnExplicitHost() {
+        val board = theme.copy(boardBackground = 0xff133751.toInt())
+        val connected = widgetDocument("board", board, "", actions = true)
+        assertTrue("--background:#133751ff" in connected)
+        assertTrue("-webkit-tap-highlight-color:transparent" in connected)
+        assertFalse("tap-highlight-color" in widgetDocument("preview", theme, ""))
+        assertTrue("send:draft" in connected)
+        assertTrue("iframe{color-scheme:light;" in connected)
+        assertTrue("iframe{color-scheme:dark;" in widgetDocument("board", board.copy(dark = true), ""))
+        assertFalse("iframe{color-scheme:" in widgetDocument("preview", theme, ""))
+        assertTrue("Object.defineProperty(window,'hermes'" in connected)
+        assertTrue("sandbox=\"allow-scripts\"" in connected)
+        assertFalse("ky-board" in widgetDocument("board", board, ""))
+        assertFalse("ky-board" in widgetDocument("preview", theme, "", actions = true))
+    }
+
+    @Test
+    fun boardPortAcceptsOnlyNonemptyBoundedDrafts() {
+        listOf("send\nHi", "draft", "draft\n   ", "draft\n\u0000", "other\nHi", "draft\n" + "x".repeat(16_385)).forEach {
+            assertNull(BoardPrompt.parse(it))
+        }
+        val text = "¿Más?\nSí, por favor"
+        assertEquals(text, BoardPrompt.parse("draft\n$text")?.text)
+        assertEquals(16_384, BoardPrompt.parse("draft\n" + "x".repeat(16_384))?.text?.length)
+    }
+
+    @Test
     fun olderOrUnknownWebViewsCannotRunWidgetsWithoutNetworkIsolation() {
         assertTrue(supportsWidgetIsolation("152.0.7977.0"))
         assertTrue(supportsWidgetIsolation("155.0.8059.43"))
@@ -54,6 +81,25 @@ class InlineWidgetTest {
         assertNotNull(widgetProblem(text(value = "  ")))
         assertNotNull(widgetProblem(text(size = 524_289)))
         assertNotNull(widgetProblem(text(value = "é".repeat(262_145))))
+    }
+
+    @Test
+    fun standalonePlaceholderFilterKeepsOtherStatusMessages() {
+        val board = widgetDocument("<p>card</p>", theme, "")
+        assertTrue(board.contains(".hb-standalone-action-status[data-status=idle]"))
+        assertTrue(board.contains("note.textContent.trim()==='No chat here.'"))
+        assertTrue(board.contains("note.hidden=false"))
+    }
+
+    @Test
+    fun genUiMeasuresLayoutWithoutOverridingTheRenderer() {
+        val html = "<style>.hb-flip-inner{transform-style:preserve-3d}</style>"
+        val board = widgetDocument(html, theme.copy(boardBackground = 0xffeeeeee.toInt()), "")
+        assertTrue(board.contains("html.hb-standalone-page #hb-standalone-root"))
+        assertTrue(board.contains("Math.ceil(n.getBoundingClientRect().height)"))
+        assertTrue(board.contains(".hb-flip-inner{transform-style:preserve-3d}"))
+        assertFalse(board.contains("perspective:none"))
+        assertFalse(board.contains("transition:none"))
     }
 
     @Test
@@ -224,6 +270,38 @@ class InlineWidgetTest {
         assertNull(cache.height(second, 420.dp, theme))
         cache.remove(first)
         assertNull(cache.height(first, 420.dp, theme))
+    }
+
+    @Test
+    fun boardsFitTheTranscriptAndKeepControlsInteractive() {
+        assertEquals("7f3a09bc", phoneBoardId(GatewayFile("/work/genui-boards/7f3a09bc.html")))
+        assertNull(phoneBoardId(GatewayFile("/work/7f3a09bc.html")))
+        val sizing = WidgetHeightTracker()
+        assertEquals(940.dp, sizing.boardHeight(WidgetReport(contentHeight = 940, viewportHeight = 280)))
+        val fitted = WidgetReport(keeps = listOf(WidgetArea(10f, 20f, 200f, 30f)), contentHeight = 940, viewportHeight = 940)
+        assertNull(sizing.boardHeight(fitted))
+        assertFalse(widgetKeepsDrag(fitted, 100f, 80f, 0f, -40f))
+        assertFalse(widgetKeepsDrag(fitted, 100f, 80f, 0f, 40f))
+        assertTrue(widgetKeepsDrag(fitted, 100f, 30f, 40f, 0f))
+        assertEquals(1350.dp, sizing.boardHeight(fitted.copy(contentHeight = 1350)))
+        assertEquals(8192.dp, WidgetHeightTracker().boardHeight(fitted.copy(contentHeight = 99999)))
+    }
+
+    @Test
+    fun onlyExpiredOrOversizePhonePagesCanRecoverFromTheBoardApi() {
+        val file = GatewayFile("/work/genui-boards/7f3a09bc.html")
+        assertEquals("7f3a09bc", recoverableBoardId(file, FileProblem.Missing))
+        for (suffix in listOf(2, 10, 20)) {
+            val collision = GatewayFile("~/genui-boards/7f3a09bc-$suffix.html")
+            assertEquals("7f3a09bc", recoverableBoardId(collision, FileProblem.WidgetTooBig))
+        }
+        assertEquals("7f3a09bc", recoverableBoardId(file, FileProblem.TooLargeToPreview))
+        for (problem in listOf(null, FileProblem.Private, FileProblem.SignInAgain, FileProblem.WidgetNotHtml)) {
+            assertNull(recoverableBoardId(file, problem))
+        }
+        for (path in listOf("/other/7f3a09bc.html", "/genui-boards/7f3a09bc-21.html", "/genui-boards/chart.html")) {
+            assertNull(recoverableBoardId(GatewayFile(path), FileProblem.Missing))
+        }
     }
 
     @Test

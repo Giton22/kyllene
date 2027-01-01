@@ -33,6 +33,7 @@ internal data class WidgetTheme(
     val card: String,
     val dark: Boolean,
     val fontSize: Float,
+    val boardBackground: Int? = null,
 )
 
 /** A CSS `#rrggbbaa` color for [argb]: Herald's lines and muted text are translucent, and lose that as `#rrggbb`. */
@@ -50,14 +51,18 @@ internal fun cssColor(argb: Int): String {
  */
 internal const val WIDGET_REPORT = "widget:"
 
-/** No native bridge: the wrapper only turns a well-formed report from its own frame into its title. */
+/** Sizing is independent of board actions. Only well-formed reports from the wrapper’s own frame reach the title. */
 private const val REPORT_SCRIPT = "<script>(function(){var last=null,queued=false,dirty=true,scanned=0,timer=0,picks=[]," +
     // Per document: a reloaded widget's first report differs from the last one's, so the title changes.
     "id=Math.random().toString(36).slice(2,8);" +
     "function over(n){return n.scrollHeight-n.clientHeight>1}" +
     "function oy(n){return getComputedStyle(n).overflowY}" +
     // The page scroller: the viewport (unless hidden, also through body's overflow), else a scrolling body.
-    "function main(){var d=document.documentElement,s=document.scrollingElement||d,b=document.body;" +
+    // Match GenUI's observeNaturalHeight: a 3D turn changes scroll overflow, not layout.
+    "function board(){var n=document.querySelector('html.hb-standalone-page #hb-standalone-root');" +
+    "return n?Math.ceil(n.getBoundingClientRect().height):0}" +
+    "function main(){var d=document.documentElement,s=document.scrollingElement||d,b=document.body,h=board();" +
+    "if(h&&h<=innerHeight+1)return null;" +
     "if(over(s)&&oy(d)!=='hidden'&&!(b&&oy(d)==='visible'&&oy(b)==='hidden'))return s;" +
     "return b&&over(b)&&/auto|scroll/.test(oy(b))?b:null}" +
     "function keeps(n){if(n.tagName==='INPUT'&&n.type==='range')return true;var s=getComputedStyle(n),t=s.touchAction;" +
@@ -65,7 +70,7 @@ private const val REPORT_SCRIPT = "<script>(function(){var last=null,queued=fals
     "function scan(){picks=[];var m=main(),all=document.querySelectorAll('body *');" +
     "for(var i=0;i<all.length&&picks.length<20;i++)if(all[i]!==m&&keeps(all[i]))picks.push(all[i])}" +
     "function height(){var b=document.body,d=document.documentElement;if(!b)return innerHeight;" +
-    "return Math.min(99999,Math.max(b.offsetHeight,b.scrollHeight,d.scrollHeight>innerHeight?d.scrollHeight:0)||innerHeight)}" +
+    "return Math.min(99999,board()||Math.max(b.offsetHeight,b.scrollHeight,d.scrollHeight>innerHeight?d.scrollHeight:0)||innerHeight)}" +
     "function report(){var m=main(),r=[];for(var i=0;i<picks.length;i++){var b=picks[i].getBoundingClientRect();" +
     "if(b.width>0&&b.height>0&&b.bottom>0&&b.top<innerHeight&&b.right>0&&b.left<innerWidth)" +
     "r.push([b.left,b.top,b.width,b.height].map(Math.round).join(','))}" +
@@ -73,7 +78,13 @@ private const val REPORT_SCRIPT = "<script>(function(){var last=null,queued=fals
     "var v=(m?(m.scrollTop<=0?'t':'')+(m.scrollTop+m.clientHeight>=m.scrollHeight-1?'b':''):'tb')+'|'+r.join(';')+'|'+id+'|'+height()+','+innerHeight;" +
     "if(v!==last){last=v;parent.postMessage({heraldReport:v},'*')}}" +
     // Scrolling only moves the areas; a full scan (styles of every element) runs at most every 250 ms.
-    "function run(){queued=false;if(dirty){var wait=scanned+250-Date.now();" +
+    // Only the standalone renderer's idle placeholder. Leave edited-board warnings and action feedback intact.
+    "function hidePlaceholder(){var note=document.querySelector('html.hb-standalone-page #hb-standalone-root " +
+    ".hb-standalone-action-status[data-status=idle] > p[role=note]');" +
+    "if(!note)return;var placeholder=note.textContent.trim()==='No chat here.';" +
+    "if(placeholder&&!note.hidden){note.hidden=true;note.dataset.kyPlaceholder='1'}" +
+    "else if(!placeholder&&note.dataset.kyPlaceholder){note.hidden=false;delete note.dataset.kyPlaceholder}}" +
+    "function run(){queued=false;if(dirty){hidePlaceholder();var wait=scanned+250-Date.now();" +
     "if(wait<=0){dirty=false;scanned=Date.now();scan()}else if(!timer)timer=setTimeout(function(){timer=0;soon()},wait)}report()}" +
     "function soon(){if(!queued){queued=true;requestAnimationFrame(run)}}" +
     "function changed(){dirty=true;soon()}" +
@@ -81,7 +92,8 @@ private const val REPORT_SCRIPT = "<script>(function(){var last=null,queued=fals
     "new MutationObserver(changed).observe(document.documentElement," +
     "{subtree:true,childList:true,attributes:true,attributeFilter:['style','class','hidden']});" +
     "if(window.ResizeObserver){var ro=new ResizeObserver(changed);ro.observe(document.documentElement);" +
-    "addEventListener('DOMContentLoaded',function(){if(document.body)ro.observe(document.body)})}})()</script>"
+    "addEventListener('DOMContentLoaded',function(){if(document.body)ro.observe(document.body);" +
+    "var n=document.getElementById('hb-standalone-root');if(n)ro.observe(n)})}})()</script>"
 
 /** An area of a widget that keeps drags, in CSS px from the widget's top left. */
 internal data class WidgetArea(val x: Float, val y: Float, val width: Float, val height: Float) {
@@ -157,22 +169,29 @@ internal fun widgetKeepsDrag(report: WidgetReport, x: Float, y: Float, dx: Float
 }
 
 /** A separate, opaque-origin document: HTML cannot escape srcdoc into the app-owned wrapper. */
-internal fun widgetDocument(html: String, theme: WidgetTheme, font: String): String {
+internal fun widgetDocument(html: String, theme: WidgetTheme, font: String, actions: Boolean = false): String {
+    val board = theme.boardBackground
+    val active = actions && board != null
+    val relay = if (active) BOARD_RELAY else ""
+    val adapter = if (active) BOARD_ACTIONS else ""
+    val background = board?.let { "--background:${cssColor(it)};-webkit-tap-highlight-color:transparent;" }.orEmpty()
+    // Chromium paints a solid canvas if the iframe and its document disagree on the colour scheme.
+    val frameScheme = if (board == null) "" else if (theme.dark) "color-scheme:dark;" else "color-scheme:light;"
     val prelude = "<meta http-equiv=\"Content-Security-Policy\" content=\"frame-src 'none'\">" +
         "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">" + REPORT_SCRIPT +
         "<style>@font-face{font-family:Herald;src:url(data:font/ttf;base64,$font)}" +
-        ":root{color-scheme:${if (theme.dark) "dark" else "light"};--foreground:${theme.foreground};" +
+        ":root{color-scheme:${if (theme.dark) "dark" else "light"};${background}--foreground:${theme.foreground};" +
         "--muted-foreground:${theme.muted};--accent:${theme.accent};--border:${theme.border};--card:${theme.card}}" +
         "html,body{margin:0;padding:0;background:transparent;color:var(--foreground);" +
         "font-family:Herald,sans-serif;font-size:${theme.fontSize}px}" +
         "canvas{max-width:100%;height:auto}</style>"
-    val content = ("<!doctype html>" + prelude + html).replace("&", "&amp;").replace("\"", "&quot;").replace("<", "&lt;").replace(">", "&gt;")
+    val content = ("<!doctype html>" + prelude + adapter + html).replace("&", "&amp;").replace("\"", "&quot;").replace("<", "&lt;").replace(">", "&gt;")
     return "<!doctype html><html><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">" +
         "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; " +
         "script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; " +
         "frame-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'\">" +
-        "<style>html,body{margin:0;height:100%;background:transparent}iframe{display:block;width:100%;height:100%;border:0}</style>" +
+        "<style>html,body{margin:0;height:100%;background:transparent}iframe{${frameScheme}display:block;width:100%;height:100%;border:0}</style>" +
         "<script>addEventListener('message',function(e){var f=document.querySelector('iframe'),v=e.data&&e.data.heraldReport;" +
         "if(f&&e.source===f.contentWindow&&typeof v==='string'&&/^t?b?\\|[0-9,;-]{0,500}\\|[0-9a-z]{1,8}\\|[0-9]{1,5},[0-9]{1,5}$/.test(v))document.title='$WIDGET_REPORT'+v})</script>" +
-        "</head><body><iframe title=\"HTML widget\" sandbox=\"allow-scripts\" srcdoc=\"$content\"></iframe></body></html>"
+        "$relay</head><body><iframe title=\"HTML widget\" sandbox=\"allow-scripts\" srcdoc=\"$content\"></iframe></body></html>"
 }

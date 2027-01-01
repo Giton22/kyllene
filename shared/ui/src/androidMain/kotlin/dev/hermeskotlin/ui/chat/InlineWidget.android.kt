@@ -5,6 +5,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.view.MotionEvent
+import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.webkit.PermissionRequest
@@ -22,6 +23,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.viewinterop.AndroidView
 import dev.hermeskotlin.designsystem.R
 import java.io.ByteArrayInputStream
@@ -30,7 +32,7 @@ import kotlin.math.hypot
 import dev.hermeskotlin.ui.resources.*
 import org.jetbrains.compose.resources.stringResource
 
-/** Untrusted widget HTML gets no gateway origin, cookies, storage, native bridge or network. */
+/** Widgets have no gateway origin, cookies, storage or network. Only boards can suggest composer text. */
 @Composable
 internal actual fun WidgetWebView(html: String, theme: WidgetTheme, name: String, modifier: Modifier, onReport: (WidgetReport) -> Unit, onFailure: (String) -> Unit) {
     val context = LocalContext.current
@@ -44,15 +46,35 @@ internal actual fun WidgetWebView(html: String, theme: WidgetTheme, name: String
     }
     val failed = rememberUpdatedState(stringResource(Res.string.android_widget_failed))
     val font = remember { widgetFont(context) }
-    val document = remember(html, theme, font) { widgetDocument(html, theme, font) }
+    val action = if (theme.boardBackground != null && LocalBoardCapture.current != null) LocalWidgetFiles.current?.boardAction else null
+    val browser = rememberUpdatedState(LocalUriHandler.current)
+    val bridge = remember(action, html, theme) {
+        action?.let { BoardPort(open = { url -> browser.value.openUri(url) }, dispatch = it) }
+    }
+    // Escape the large srcdoc on WebView's request thread, not during a transcript scroll.
+    val document = remember(html, theme, font, bridge) {
+        lazy {
+            bridge?.prepareSources(html)
+            widgetDocument(html, theme, font, bridge != null)
+        }
+    }
     val currentDocument = rememberUpdatedState(document)
-    val view = remember { createWidgetWebView(context, name, { currentDocument.value }, { report.value(it) }) { failure.value(failed.value) } }
+    val activePort = rememberUpdatedState(bridge)
+    val view = remember {
+        createWidgetWebView(context, name, { currentDocument.value.value }, { report.value(it) }, { activePort.value }) {
+            failure.value(failed.value)
+        }
+    }
+    DisposableEffect(bridge) { onDispose { bridge?.close() } }
     DisposableEffect(view) {
-        onDispose { view.stopLoading(); view.destroy() }
+        onDispose { view.tag = null; view.stopLoading(); view.destroy() }
     }
     AndroidView(factory = { view }, modifier = modifier, update = {
         // By identity: the document is remembered, and comparing its text would read it all on each update.
         if (it.tag !== document) {
+            // The chat colour or wallpaper stays underneath; cards own their individual surfaces.
+            it.setBackgroundColor(Color.TRANSPARENT)
+            it.visibility = if (theme.boardBackground != null) View.INVISIBLE else View.VISIBLE
             it.tag = document
             it.loadUrl(WIDGET_URL)
         }
@@ -69,7 +91,7 @@ private fun widgetFont(context: Context): String = cachedFont
 
 /** The same restricted host for each widget; its document always arrives as app-supplied text. */
 @SuppressLint("SetJavaScriptEnabled", "ClickableViewAccessibility")
-internal fun createWidgetWebView(context: Context, name: String, document: () -> String, onReport: (WidgetReport) -> Unit, onFailure: () -> Unit): WebView =
+internal fun createWidgetWebView(context: Context, name: String, document: () -> String, onReport: (WidgetReport) -> Unit, board: () -> BoardPort?, onFailure: () -> Unit): WebView =
     WebView(context).apply {
         // A wrap-content WebView gives percentage-height frames a zero-height document.
         layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
@@ -93,6 +115,7 @@ internal fun createWidgetWebView(context: Context, name: String, document: () ->
                     decided = widgetKeepsTouch(report, downX / density, downY / density)
                     if (decided) view.parent?.requestDisallowInterceptTouchEvent(true)
                 }
+                MotionEvent.ACTION_UP -> board()?.tap(event.eventTime)
                 MotionEvent.ACTION_POINTER_DOWN -> {
                     decided = true
                     view.parent?.requestDisallowInterceptTouchEvent(true)
@@ -131,6 +154,20 @@ internal fun createWidgetWebView(context: Context, name: String, document: () ->
             // A reloaded document (a theme change) reports for itself; the last one's areas are gone.
             override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
                 report = WidgetReport()
+            }
+
+            // A finished load can still be waiting for its first composited frame.
+            override fun onPageFinished(view: WebView, url: String?) {
+                if (url != WIDGET_URL || view.visibility != View.INVISIBLE) return
+                val pending = view.tag ?: return
+                view.postVisualStateCallback(0L, object : WebView.VisualStateCallback() {
+                    override fun onComplete(requestId: Long) {
+                        if (view.tag === pending) {
+                            view.visibility = View.VISIBLE
+                            board()?.attach(view, WIDGET_URL)
+                        }
+                    }
+                })
             }
 
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean = true

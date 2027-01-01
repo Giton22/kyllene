@@ -337,6 +337,7 @@ import dev.hermeskotlin.core.chat.subagentRows
 import com.composables.icons.lucide.Hourglass
 import com.composables.icons.lucide.MonitorSmartphone
 import dev.hermeskotlin.core.chat.GeneratedImage
+import dev.hermeskotlin.core.chat.extractGenUiBoards
 import dev.hermeskotlin.core.chat.replyMedia
 import dev.hermeskotlin.core.chat.unservableEchoes
 import dev.hermeskotlin.core.chat.ToolActivity
@@ -1465,6 +1466,8 @@ internal fun ChatView(
             val listInset = with(LocalDensity.current) { openDockHeight.toDp() }
             val hazeState = rememberHazeState()
             val controlHaze = if (isDesktop) null else rememberHazeState()
+            val boards = remember { BoardCaptureScope() }
+            val backdropOnly = boards.backdropOnly
             // Comments wait in the composer, so the selection menus offer them only while it shows.
             // Type on the voice screen ends the call; the composer takes the keyboard once it's back.
             // Once the call is over the wish is spent either way: a question waiting in the composer's place
@@ -1558,18 +1561,22 @@ internal fun ChatView(
                 // Sample both in the same layout pass, including when returning with the keyboard open.
                 galleryPaneHeight = it.height + keyboard.getBottom(density)
             }) {
-                Box(Modifier.fillMaxSize().hazeSource(hazeState)) {
-                    if (wallpaper != null) {
-                        // Under the transcript in the blur around the jump button and the reconnect banner too.
-                        ChatWallpaper(
-                            wallpaper,
-                            LocalAppSettings.current.wallpaperStrength,
-                            Modifier.fillMaxSize().then(if (controlHaze != null) Modifier.hazeSource(controlHaze, zIndex = -1f) else Modifier),
-                        )
+                val full = Modifier.fillMaxSize()
+                Box(if (backdropOnly) full else full.hazeSource(hazeState)) {
+                    if (wallpaper != null || backdropOnly) {
+                        // Keep the blur, but never record a live board in either source layer.
+                        val backing = if (backdropOnly) full.hazeSource(hazeState) else full
+                        val source = if (controlHaze != null) backing.hazeSource(controlHaze, zIndex = -1f) else backing
+                        if (wallpaper != null) {
+                            ChatWallpaper(wallpaper, LocalAppSettings.current.wallpaperStrength, source)
+                        } else {
+                            Box(source.background(Theme[colors][background]))
+                        }
                     }
                     if (state.historyLoaded && state.messages.isNotEmpty()) {
                         val viewport = with(density) { galleryPaneHeight.toDp() } - listInset
                         CompositionLocalProvider(
+                            LocalBoardCapture provides boards,
                             LocalGalleryViewport provides viewport,
                             LocalMediaCache provides mediaCache,
                             LocalMediaLoader provides mediaLoader,
@@ -2828,7 +2835,9 @@ internal fun Messages(
         LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize().nestedScroll(readBack)
-                .then(if (controlHaze != null) Modifier.hazeSource(controlHaze) else Modifier),
+                .then(if (controlHaze != null && LocalBoardCapture.current?.backdropOnly != true) {
+                    Modifier.hazeSource(controlHaze)
+                } else Modifier),
             contentPadding = PaddingValues(start = side, end = side, top = 12.dp, bottom = 12.dp + bottomInset),
             verticalArrangement = Arrangement.spacedBy(if (reveals.isEmpty()) gap else 0.dp, Alignment.Bottom),
         ) {
@@ -3967,6 +3976,15 @@ internal fun AssistantReply(
     // Pictures image_generate made show where it ran, as on Desktop: the model may never name them.
     val visibleText = if (message.streaming && TranscriptRows.mayBeSilence(message.text)) "" else message.text
     val (text, media, generatedMedia) = remember(visibleText, message.tools, unservable) { message.copy(text = visibleText).replyMedia(unservable) }
+    val widgetFiles = LocalWidgetFiles.current
+    val loadGenUi = widgetFiles?.loadGenUi
+    val showGenUi = loadGenUi != null && !message.streaming
+    val (withoutBoards, boards) = remember(message.text, showGenUi) {
+        if (showGenUi) extractGenUiBoards(message.text) else message.text to emptyList()
+    }
+    val displayText = if (boards.isEmpty()) text else remember(withoutBoards, message.tools, unservable) {
+        message.copy(text = withoutBoards).replyMedia(unservable).text
+    }
     val gallery = remember(generatedMedia, media) { replyGalleryImages(generatedMedia + media) }
     val imageState = remember(message.key) { ReplyImageGalleryState() }
     val scopeTracker = remember(message.key) { ReplyMediaScopeTracker(message.key) }
@@ -3990,7 +4008,7 @@ internal fun AssistantReply(
     val copyable = !message.streaming && copyText.isNotBlank()
     val canMenu = isDesktop && copyable
     // A reply of only code or files has nothing to say, in either menu.
-    val speakable = remember(text, actionable) { actionable && readAloudText(text).isNotEmpty() }
+    val speakable = remember(displayText, actionable) { actionable && readAloudText(displayText).isNotEmpty() }
     // Said by the menu and the icons alike; read here, as the menu is built outside composition.
     val copyLabel = stringResource(Res.string.chat_copy)
     val regenerateLabel = stringResource(Res.string.chat_regenerate)
@@ -4018,7 +4036,7 @@ internal fun AssistantReply(
                 if (reading) RowMenuItem(if (readingPaused) resumeReadingLabel else pauseReadingLabel, if (readingPaused) Lucide.Play else Lucide.Pause, run = if (readingPaused) onResumeReading else onPauseReading)
                 else null,
                 if (reading) RowMenuItem(stopReadingLabel, Lucide.Square, run = onStopReading)
-                else onReadAloud?.takeIf { speakable }?.let { read -> RowMenuItem(readAloudLabel, Lucide.Volume2) { read(text) } },
+                else onReadAloud?.takeIf { speakable }?.let { read -> RowMenuItem(readAloudLabel, Lucide.Volume2) { read(displayText) } },
             )
         }
     }
@@ -4066,20 +4084,20 @@ internal fun AssistantReply(
         DelegationActivity(message.tools.filter { it.name == "delegate_task" }, message.key)
         // Messages to other bots, said whatever the tool-activity setting: they're part of the conversation.
         message.tools.filter { it.name == MESSAGE_AGENT_TOOL }.forEach { MessagedLine(it) }
-        if (text.isNotBlank()) {
+        if (displayText.isNotBlank()) {
             // Named the way the agent will know it: the newest reply, or an older one by its first words.
-            val source = remember(message.key, text, last) {
+            val source = remember(message.key, displayText, last) {
                 CommentSource(
                     messageKey = message.key,
-                    label = if (last) LAST_REPLY else "your earlier reply that starts “${openingWords(text)}”",
-                    markdown = text,
+                    label = if (last) LAST_REPLY else "your earlier reply that starts “${openingWords(displayText)}”",
+                    markdown = displayText,
                 )
             }
             // Not while it streams: the text and its blocks are still changing under the selection.
             CommentableSelection(source.takeUnless { message.streaming }, selection) {
                 CompositionLocalProvider(LocalDiagramRenderer provides { rememberDiagramRenderer() }) {
                     MarkdownText(
-                        remember(text) { linkFileUris(text) },
+                        remember(displayText) { linkFileUris(displayText) },
                         modifier = if (isDesktop) growth.paragraph.pointerHoverIcon(PointerIcon.Text) else growth.paragraph,
                         streaming = message.streaming,
                     )
@@ -4100,6 +4118,13 @@ internal fun AssistantReply(
             media, gallery, showGallery = generatedMedia.isEmpty(), imageState = imageState,
             messageKey = message.key, mediaScope = mediaScope, reveal = reveal, modifier = growth.followingMedia,
         )
+        if (loadGenUi != null) {
+            boards.forEach { boardId ->
+                key(widgetFiles.identity, widgetFiles.cache, message.key, boardId) {
+                    GenUiBoard(boardId, loadGenUi)
+                }
+            }
+        }
         when (message.outcome) {
             TurnOutcome.Error -> Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                 UnstyledIcon(Lucide.CircleAlert, contentDescription = null, tint = Theme[colors][danger], modifier = Modifier.size(16.dp))
@@ -4119,7 +4144,7 @@ internal fun AssistantReply(
         val actions = if (actionable) listOfNotNull(
             onBranch?.let { RowMenuItem(branchLabel, Lucide.GitBranch, run = it) },
             onRegenerate?.let { RowMenuItem(regenerateLabel, Lucide.RefreshCw, run = it) },
-            onReadAloud?.takeIf { !reading && speakable }?.let { read -> RowMenuItem(readAloudLabel, Lucide.Volume2) { read(text) } },
+            onReadAloud?.takeIf { !reading && speakable }?.let { read -> RowMenuItem(readAloudLabel, Lucide.Volume2) { read(displayText) } },
         ) else emptyList()
         val react = onReact.takeIf { !message.streaming && message.reactionRowId != null }
         val reaction = message.userReaction.takeUnless { message.streaming }
