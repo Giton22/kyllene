@@ -706,7 +706,7 @@ fun SessionsSidebar(
             if (ordered) sortChats(matching, state.sort, state.pinsFirst) else matching
         }
     }
-    val runningCount = remember(activeSessions, statuses) { activeSessions.count { statuses[it.id]?.running == true } }
+    val runningCount = remember(activeSessions, statuses) { activeSessions.count { statuses[it.id]?.working == true } }
     val needsAttentionCount = remember(activeSessions, statuses) { activeSessions.count { statuses[it.id]?.needsAttention == true } }
     // Narrowed or ordered differently, the list is one plain list: what's waiting doesn't jump to the top, and a
     // chat with a draft or a new reply is where the filter and order put it.
@@ -1673,7 +1673,7 @@ internal fun SessionsSidebarSample(
                         onToggleSelect = { selection = selection.toggle(it.id) },
                     ) {
                         if (!selection.active) {
-                            val runningCount = sessions.count { statuses[it.id]?.running == true }
+                            val runningCount = sessions.count { statuses[it.id]?.working == true }
                             val needsCount = sessions.count { statuses[it.id]?.needsAttention == true }
                             item(key = "chat-context") {
                                 MobileContextRow(
@@ -3270,7 +3270,7 @@ internal fun visibleThreads(
 /** Whether a row with [status] stays in the list under this filter. */
 internal fun AttentionFilter.keeps(status: RowStatus?): Boolean = when (this) {
     AttentionFilter.All -> true
-    AttentionFilter.Running -> status?.running == true
+    AttentionFilter.Running -> status?.working == true
     AttentionFilter.NeedsAttention -> status?.needsAttention == true
     AttentionFilter.Unread -> status?.newReply == true
     // Pinned and Drafts depend on the chat itself, not on its status: see the overload below.
@@ -3295,6 +3295,7 @@ internal fun rowTone(status: RowStatus?, draft: Boolean): RowTone = when {
     status?.waiting != null -> RowTone.Question
     status?.running == true -> RowTone.Running
     status?.newReply == true -> RowTone.Reply
+    status?.delegating == true -> RowTone.Running
     draft -> RowTone.Draft
     else -> RowTone.Idle
 }
@@ -3302,7 +3303,7 @@ internal fun rowTone(status: RowStatus?, draft: Boolean): RowTone = when {
 /** The row's second line: everything [status] and [draft] say, as words to join, or empty for an idle chat. */
 internal fun rowStatusWords(status: RowStatus?, draft: Boolean): List<StringResource> = listOfNotNull(
     status?.waiting?.let(::waitingWord),
-    Res.string.sessions_status_running.takeIf { status?.running == true },
+    Res.string.sessions_status_running.takeIf { status?.working == true },
     Res.string.sessions_status_new_reply.takeIf { status?.newReply == true },
     Res.string.sessions_status_draft.takeIf { draft },
 )

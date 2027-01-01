@@ -46,6 +46,19 @@ class SessionRowStatusTest {
     }
 
     @Test
+    fun subagentsKeepAChatRunningWithoutHidingItsNewReply() {
+        val status = RowStatus(unread = true, delegating = true)
+        assertTrue(AttentionFilter.Running.keeps(status))
+        assertTrue(AttentionFilter.NeedsAttention.keeps(status))
+        assertEquals(RowTone.Reply, rowTone(status, draft = false))
+        assertEquals(RowTone.Running, rowTone(RowStatus(delegating = true), draft = true))
+        assertEquals(
+            listOf(Res.string.sessions_status_running, Res.string.sessions_status_new_reply),
+            rowStatusWords(status, draft = false),
+        )
+    }
+
+    @Test
     fun theLineSaysEveryStatusInWords() {
         assertEquals(
             listOf(
