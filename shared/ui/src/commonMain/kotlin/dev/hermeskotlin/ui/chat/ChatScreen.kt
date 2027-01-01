@@ -733,13 +733,15 @@ fun ChatScreen(
     val detailWidthStore = if (isDesktop) koinInject<SettingsStore>() else null
     var pathEntries by remember { mutableStateOf(emptyList<PathEntry>()) }
     val folderTyped = pathRef?.folder
-    LaunchedEffect(folderTyped, connected, target.profile) {
+    LaunchedEffect(folderTyped, connected, target.gateway, target.profile) {
         pathEntries = emptyList()
         if (!isDesktop || folderTyped == null || !connected) return@LaunchedEffect
         delay(PATH_COMPLETION_DELAY_MS)
+        // Typed in a chat left meanwhile: not for this one's gateway.
+        if (pathRef?.folder != folderTyped) return@LaunchedEffect
         // Any failure (an error, a timeout, the socket closing) just offers nothing.
         pathEntries = try {
-            projectsApi.completePath(target.profile, folderTyped)
+            projectsApi.completePath(target.gateway.gatewayUrl, target.profile, folderTyped)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

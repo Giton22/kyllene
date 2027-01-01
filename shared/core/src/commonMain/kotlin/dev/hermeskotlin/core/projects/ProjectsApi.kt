@@ -2,6 +2,7 @@ package dev.hermeskotlin.core.projects
 
 import dev.hermeskotlin.core.connection.ConnectionState
 import dev.hermeskotlin.core.connection.GatewayConnection
+import dev.hermeskotlin.core.gateway.GatewayUrl
 import dev.hermeskotlin.core.network.ApiResult
 import dev.hermeskotlin.core.network.HermesJson
 import dev.hermeskotlin.core.network.apiCall
@@ -323,10 +324,11 @@ class ProjectsApi(
     /**
      * `complete.path` for an `@file:` or `@folder:` reference being typed: the entries of the folder [word] is in
      * (relative to where the gateway's agent works, or `~/`, or absolute) whose names start with its last part.
-     * An empty [word] asks for `./`: the gateway lists nothing for an empty one.
+     * An empty [word] asks for `./`: the gateway lists nothing for an empty one. Sent only to [gateway].
      */
-    suspend fun completePath(profile: String?, word: String): List<PathEntry> {
-        val reply = client().request(
+    suspend fun completePath(gateway: GatewayUrl, profile: String?, word: String): List<PathEntry> {
+        val client = connection.clientFor(gateway) ?: throw RpcException(0, "Not connected to the gateway.")
+        val reply = client.request(
             "complete.path",
             buildJsonObject {
                 profile?.let { put("profile", it) }

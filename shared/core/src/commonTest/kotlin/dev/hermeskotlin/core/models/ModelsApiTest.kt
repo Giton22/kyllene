@@ -1,6 +1,7 @@
 package dev.hermeskotlin.core.models
 
 import dev.hermeskotlin.core.connection.ConnectionState
+import dev.hermeskotlin.core.gateway.GatewayUrl
 import dev.hermeskotlin.core.rpc.FakeGateway
 import dev.hermeskotlin.core.rpc.RpcException
 import dev.hermeskotlin.core.rpc.param
@@ -32,7 +33,7 @@ class ModelsApiTest {
         for (wire in listOf("null", "[]", "42", "{}", "{\"providers\":null}", "{\"providers\":{}}")) {
             gateway.answer = { wire }
             assertFailsWith<RpcException>(wire) { api.subscriptions(connected, null) }
-            assertTrue(api.options().providers.isEmpty())
+            assertTrue(api.options(FakeGateway.URL).providers.isEmpty())
         }
         for (wire in listOf("""{"providers":[]}""", """{"providers":[null,42,{"slug":"no-quota","models":[]}]}""")) {
             gateway.answer = { wire }
@@ -46,15 +47,15 @@ class ModelsApiTest {
         gateway.answer = { call -> if (call.param("refresh") == "true") priced else bare }
         val api = ModelsApi(gateway.start())
 
-        val catalog = api.options()
+        val catalog = api.options(FakeGateway.URL)
         assertNull(catalog.find("openrouter", "a/m1")!!.price)
-        assertEquals(mapOf("openrouter/a/m1" to "$1 / $2"), api.missingPrices(catalog))
+        assertEquals(mapOf("openrouter/a/m1" to "$1 / $2"), api.missingPrices(FakeGateway.URL, catalog))
         assertEquals(1, gateway.refreshes())
 
         // Later loads get the prices without asking again.
-        val again = api.options()
+        val again = api.options(FakeGateway.URL)
         assertEquals("$1 / $2", again.find("openrouter", "a/m1")!!.price)
-        assertNull(api.missingPrices(api.options().copy(providers = catalog.providers)))
+        assertNull(api.missingPrices(FakeGateway.URL, api.options(FakeGateway.URL).copy(providers = catalog.providers)))
         assertEquals(1, gateway.refreshes())
     }
 
@@ -63,7 +64,7 @@ class ModelsApiTest {
         val gateway = FakeGateway(backgroundScope)
         gateway.answer = { priced }
         val api = ModelsApi(gateway.start())
-        assertNull(api.missingPrices(api.options()))
+        assertNull(api.missingPrices(FakeGateway.URL, api.options(FakeGateway.URL)))
         assertEquals(0, gateway.refreshes())
     }
 
@@ -72,9 +73,9 @@ class ModelsApiTest {
         val gateway = FakeGateway(backgroundScope)
         gateway.answer = { call -> if (call.param("refresh") == "true") "error:5033" else bare }
         val api = ModelsApi(gateway.start())
-        val catalog = api.options()
-        assertFailsWith<RpcException> { api.missingPrices(catalog) }
-        assertNull(api.missingPrices(catalog))
+        val catalog = api.options(FakeGateway.URL)
+        assertFailsWith<RpcException> { api.missingPrices(FakeGateway.URL, catalog) }
+        assertNull(api.missingPrices(FakeGateway.URL, catalog))
         assertEquals(1, gateway.refreshes())
     }
 
@@ -83,8 +84,8 @@ class ModelsApiTest {
         val gateway = FakeGateway(backgroundScope)
         gateway.answer = { call -> if (call.param("refresh") == "true") priced else bare }
         val api = ModelsApi(gateway.start())
-        api.missingPrices(api.options())
-        api.missingPrices(api.options(profile = "work"), profile = "work")
+        api.missingPrices(FakeGateway.URL, api.options(FakeGateway.URL))
+        api.missingPrices(FakeGateway.URL, api.options(FakeGateway.URL, profile = "work"), profile = "work")
         assertEquals(2, gateway.refreshes())
         assertEquals("work", gateway.sent("model.options").last().param("profile"))
     }
@@ -120,20 +121,39 @@ class ModelsApiTest {
     }
 
     @Test
+    fun aGatewayIsOnlyAskedForItsOwnModels() = runTest {
+        val gateway = FakeGateway(backgroundScope)
+        gateway.answer = { bare }
+        val connection = gateway.start()
+        val api = ModelsApi(connection)
+        val catalog = api.options(FakeGateway.URL, profile = "work")
+
+        // The user goes to another gateway before the prices are asked for.
+        val other = GatewayUrl.parse("https://other.example")
+        connection.start(other)
+        connection.state.first { it is ConnectionState.Connected && it.gateway == other }
+        assertFailsWith<RpcException> { api.missingPrices(FakeGateway.URL, catalog, profile = "work") }
+        assertFailsWith<RpcException> { api.options(FakeGateway.URL, profile = "work") }
+        assertEquals(1, gateway.sent("model.options").size)
+        api.options(other)
+        assertEquals(2, gateway.sent("model.options").size)
+    }
+
+    @Test
     fun aNewConnectionAsksAgain() = runTest {
         val gateway = FakeGateway(backgroundScope)
         gateway.answer = { call -> if (call.param("refresh") == "true") priced else bare }
         val connection = gateway.start()
         val api = ModelsApi(connection)
-        api.missingPrices(api.options())
+        api.missingPrices(FakeGateway.URL, api.options(FakeGateway.URL))
 
         val before = (connection.state.value as ConnectionState.Connected).client
         gateway.socket.serverClose(1006)
         connection.state.first { it is ConnectionState.Connected && it.client !== before }
 
         // The old connection's prices are gone with it: the new one is asked afresh.
-        assertNull(api.options().find("openrouter", "a/m1")!!.price)
-        assertEquals(mapOf("openrouter/a/m1" to "$1 / $2"), api.missingPrices(api.options()))
+        assertNull(api.options(FakeGateway.URL).find("openrouter", "a/m1")!!.price)
+        assertEquals(mapOf("openrouter/a/m1" to "$1 / $2"), api.missingPrices(FakeGateway.URL, api.options(FakeGateway.URL)))
         assertEquals(2, gateway.refreshes())
     }
 }

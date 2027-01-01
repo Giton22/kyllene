@@ -493,6 +493,7 @@ class BotsViewModel(
 
     /** Reads what [bot] can run, its profile's providers and its current model marked. */
     fun loadModels(bot: Bot) {
+        val url = gateway.value ?: return
         // Another bot's catalog (and a pick of its waiting to be confirmed) mustn't show while this one's loads.
         if (modelsOf != bot.name) _modelPicker.value = ModelPickerState()
         modelsOf = bot.name
@@ -500,11 +501,11 @@ class BotsViewModel(
         _modelPicker.update { it.copy(loading = true, error = null, saveError = null) }
         viewModelScope.launch {
             try {
-                val catalog = models.options(profile = bot.name)
+                val catalog = models.options(url, profile = bot.name)
                 if (gatewayBinding == binding && modelsOf == bot.name) _modelPicker.update { it.copy(catalog = catalog, loading = false) }
                 // Prices the gateway left out follow a few seconds later; the list works without them.
                 val prices = try {
-                    models.missingPrices(catalog, profile = bot.name)
+                    models.missingPrices(url, catalog, profile = bot.name)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {

@@ -5,6 +5,7 @@ import dev.hermeskotlin.core.chat.boolean
 import dev.hermeskotlin.core.chat.string
 import dev.hermeskotlin.core.connection.ConnectionState
 import dev.hermeskotlin.core.connection.GatewayConnection
+import dev.hermeskotlin.core.gateway.GatewayUrl
 import dev.hermeskotlin.core.rpc.JsonRpcClient
 import dev.hermeskotlin.core.rpc.RpcException
 import kotlinx.coroutines.CancellationException
@@ -144,7 +145,7 @@ enum class ReasoningEffort(val wire: String, val label: String) {
  * A normal `model.options` answers from the gateway's caches and leaves out prices it hasn't fetched yet; on some
  * gateways that cache never fills, so prices never show. [missingPrices] asks once more with `refresh` (what the
  * web picker's refresh button sends), at most once per connection and profile, and later catalogs get those
- * prices too.
+ * prices too. Both are sent only when the socket is the named gateway's.
  */
 class ModelsApi(private val connection: GatewayConnection) {
 
@@ -158,8 +159,8 @@ class ModelsApi(private val connection: GatewayConnection) {
     private val prices = mutableMapOf<String?, Map<String, String>>()
 
     /** The catalog for [runtimeSessionId] (its current model marked) or, without one, the profile default. */
-    suspend fun options(runtimeSessionId: String? = null, profile: String? = null): ModelCatalog {
-        val client = client()
+    suspend fun options(gateway: GatewayUrl, runtimeSessionId: String? = null, profile: String? = null): ModelCatalog {
+        val client = client(gateway)
         val catalog = ModelCatalog.parse(request(client, runtimeSessionId, profile, refresh = false))
         val known = lock.withLock { if (pricedOver === client) prices[profile] else null }
         return known?.let(catalog::withPrices) ?: catalog
@@ -182,11 +183,16 @@ class ModelsApi(private val connection: GatewayConnection) {
      * A refresh that fails isn't tried again on this connection (a gateway that times out would time out on every
      * open); one that's cancelled is, since nothing came of it.
      */
-    suspend fun missingPrices(catalog: ModelCatalog, runtimeSessionId: String? = null, profile: String? = null): Map<String, String>? {
+    suspend fun missingPrices(
+        gateway: GatewayUrl,
+        catalog: ModelCatalog,
+        runtimeSessionId: String? = null,
+        profile: String? = null,
+    ): Map<String, String>? {
         if (!catalog.missingPrices) return null
         val client = lock.withLock {
             // Read here, not before the lock: a call that waited mustn't reset the state for a newer connection.
-            val client = client()
+            val client = client(gateway)
             if (pricedOver !== client) {
                 pricedOver = client
                 asked.clear()
@@ -205,7 +211,7 @@ class ModelsApi(private val connection: GatewayConnection) {
         return fetched.takeIf { it.isNotEmpty() }
     }
 
-    private fun client() = (connection.state.value as? ConnectionState.Connected)?.client
+    private fun client(gateway: GatewayUrl) = connection.clientFor(gateway)
         ?: throw RpcException(0, "Not connected to the gateway.")
 
     private suspend fun request(client: JsonRpcClient, runtimeSessionId: String?, profile: String?, refresh: Boolean): JsonObject? =

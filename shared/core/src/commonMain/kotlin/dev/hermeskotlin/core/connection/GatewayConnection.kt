@@ -106,6 +106,13 @@ class GatewayConnection(
     fun isConnectedTo(gatewayUrl: String): Boolean =
         (state.value as? ConnectionState.Connected)?.gateway?.value == gatewayUrl
 
+    /**
+     * The connected socket when it is [gateway]'s, else null. While the user switches gateways this connection is on
+     * the new one before what is on screen is, which still asks for the old one's.
+     */
+    fun clientFor(gateway: GatewayUrl): JsonRpcClient? =
+        (state.value as? ConnectionState.Connected)?.takeIf { it.gateway == gateway }?.client
+
     fun stop() {
         job?.cancel()
         job = null
