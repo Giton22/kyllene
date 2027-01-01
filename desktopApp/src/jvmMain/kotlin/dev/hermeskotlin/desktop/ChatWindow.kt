@@ -192,6 +192,7 @@ fun ChatWindow(
                                     onNewChat = { onShown(ChatTarget(shown.gateway, null, null, nonce = System.nanoTime(), profile = shown.profile)) },
                                     onOpenMenu = null,
                                     onOpenChat = { id, title -> onShown(ChatTarget(shown.gateway, id, title, profile = shown.profile)) },
+                                    onRelocateChat = { id, title, profile -> onShown(ChatTarget(shown.gateway, id, title, profile = profile)) },
                                     onSwitchProfile = {},
                                     viewModel = chat,
                                 )

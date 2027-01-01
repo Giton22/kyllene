@@ -92,7 +92,17 @@ class WatchNotifier(
                             if (request.id in takenDown || request.id in notified) continue
                             if (notifications.isRequestActive(request.id)) {
                                 notified.add(request.id)
-                            } else if (notifications.postRequest(chat.storedId, chat.title.ifBlank { null }, request, prefs.ringsForAnswers, prefs.phoneRingsTalk)) {
+                            } else if (notifications.postRequest(
+                                    chat.storedId,
+                                    chat.title.ifBlank { null },
+                                    request,
+                                    prefs.ringsForAnswers,
+                                    prefs.phoneRingsTalk,
+                                    gatewayUrl = chat.gateway?.value,
+                                    profile = chat.profile,
+                                    profileKnown = chat.launchScope || chat.profile != null,
+                                )
+                            ) {
                                 notified.add(request.id)
                             }
                         }
@@ -167,5 +177,13 @@ internal fun deliverWatchedTurnEnd(
     if (end.outcome == TurnOutcome.Interrupted || end.storedId == openChat || end.storedId in sideChats) return
     if (botChat || roomTurn) return
     val words = end.replyText() ?: return
-    notifications.postReply(end.storedId, end.title.ifBlank { null }, words, end.failed)
+    notifications.postReply(
+        end.storedId,
+        end.title.ifBlank { null },
+        words,
+        end.failed,
+        gatewayUrl = end.gateway?.value,
+        profile = end.profile,
+        profileKnown = end.launchScope || end.profile != null,
+    )
 }

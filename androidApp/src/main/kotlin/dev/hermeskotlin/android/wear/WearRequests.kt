@@ -11,6 +11,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 /**
@@ -31,22 +32,43 @@ class WearRequests(private val relay: WatchRelay, private val notifications: Cha
      */
     var shownOnWatch: () -> Boolean = { false }
 
-    /** Posted quietly over a call, by request id, with its chat's id and title: the usual notification once it's over. */
-    private val quiet = mutableMapOf<String, Triple<String?, String?, InputRequest>>()
+    private data class QuietRequest(
+        val storedSessionId: String?,
+        val title: String?,
+        val request: InputRequest,
+        val gatewayUrl: String?,
+        val profile: String?,
+    )
+
+    /** Posted quietly over a call, by request id, with its chat's id, title and scope: the usual notification once it's over. */
+    private val quiet = mutableMapOf<String, QuietRequest>()
 
     // Both on the main thread, so the two never interleave.
     fun start() {
         scope.launch {
-            relay.session.flatMapLatest { it?.state ?: flowOf(null) }.collect { state ->
+            relay.session.flatMapLatest { session -> session?.state?.map { session to it } ?: flowOf(null) }.collect { pair ->
+                val session = pair?.first
+                val state = pair?.second
                 val open = state?.inputRequests.orEmpty()
                 for (request in open) {
                     if (request.id in posted) continue
                     // On a live call the voice asks it: it waits here without a sound, and off the watch, in case the
                     // call doesn't get it answered.
                     val onCall = relay.onCall
-                    if (notifications.postRequest(state?.storedSessionId, state?.title, request, quiet = onCall || shownOnWatch())) {
+                    val gatewayUrl = session?.gateway?.value
+                    val profile = session?.profile
+                    if (notifications.postRequest(
+                            state?.storedSessionId,
+                            state?.title,
+                            request,
+                            quiet = onCall || shownOnWatch(),
+                            gatewayUrl = gatewayUrl,
+                            profile = profile,
+                            profileKnown = session != null,
+                        )
+                    ) {
                         posted += request.id
-                        if (onCall) quiet[request.id] = Triple(state?.storedSessionId, state?.title, request)
+                        if (onCall) quiet[request.id] = QuietRequest(state?.storedSessionId, state?.title, request, gatewayUrl, profile)
                     }
                 }
                 val ids = open.mapTo(HashSet()) { it.id }
@@ -65,7 +87,16 @@ class WearRequests(private val relay: WatchRelay, private val notifications: Cha
                 // The call's over and they're still unanswered: they wait as any question does.
                 val left = quiet.filterKeys { it in posted }.values.toList()
                 quiet.clear()
-                left.forEach { (chat, title, request) -> notifications.postRequest(chat, title, request) }
+                left.forEach { item ->
+                    notifications.postRequest(
+                        item.storedSessionId,
+                        item.title,
+                        item.request,
+                        gatewayUrl = item.gatewayUrl,
+                        profile = item.profile,
+                        profileKnown = item.gatewayUrl != null,
+                    )
+                }
             }
         }
     }

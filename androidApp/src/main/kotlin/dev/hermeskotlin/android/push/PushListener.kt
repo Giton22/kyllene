@@ -96,7 +96,7 @@ class PushListener(
         if (message == null || !guard.accept(message)) return
         store.seen = guard.snapshot()
         when (message.type) {
-            PushMessage.BOT_MESSAGE -> showBotMessage(message)
+            PushMessage.BOT_MESSAGE -> showBotMessage(message, gatewayUrl)
             PushMessage.PING -> notifications.postPushTest()
             // Only a nudge: the call itself is fetched over the authenticated socket.
             PushMessage.PHONE_REQUEST -> phoneTools.wake()
@@ -133,7 +133,7 @@ class PushListener(
         return runCatching { HermesJson.decodeFromString(PushMessage.serializer(), plain.decodeToString()) }.getOrNull()
     }
 
-    private suspend fun showBotMessage(message: PushMessage) {
+    private suspend fun showBotMessage(message: PushMessage, gatewayUrl: String) {
         val name = message.bot?.takeIf { BOT_NAME.matches(it) } ?: return
         val session = message.session?.takeIf { SESSION_ID.matches(it) } ?: return
         val text = message.text?.trim()?.takeIf { it.isNotEmpty() } ?: return
@@ -143,7 +143,7 @@ class PushListener(
         if (visibility.visible.value && connection.state.value is ConnectionState.Connected) return
         val bot = bots.knownBot(name) ?: fallbackBot(name, message.label)
         if (bot.meta.hidden) return
-        notifications.postBotMessage(bot, bots.picture(bot), session, text, viaPush = true)
+        notifications.postBotMessage(bot, bots.picture(bot), session, text, viaPush = true, gatewayUrl = gatewayUrl)
     }
 
     private fun fallbackBot(name: String, label: String?): Bot {

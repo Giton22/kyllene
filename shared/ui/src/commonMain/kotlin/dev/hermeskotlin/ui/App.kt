@@ -1089,6 +1089,7 @@ private fun Home(
                             }
                         },
                         onOpenChat = app::openSession,
+                        onRelocateChat = app::openSessionInProfile,
                         onSwitchProfile = app::switchProfile,
                         viewModel = chat,
                         filesOpen = filesOpen.value,

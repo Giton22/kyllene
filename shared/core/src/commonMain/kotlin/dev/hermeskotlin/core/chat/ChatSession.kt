@@ -445,6 +445,12 @@ class ChatSession(
     /** Authority refusals a status transition cannot clear: a missing capability, a gone session, another profile. */
     private val durableRefusals = setOf("permission_denied", "not_found", "profile_mismatch")
 
+    private fun isSessionNotFound(e: Throwable): Boolean = e is RpcException && (
+        e.reason == "not_found" || e.reason == "profile_mismatch" ||
+            (e.code == 4007 && e.message.equals("session not found", ignoreCase = true)) ||
+            (e.code == 4004 && e.message.equals("session not found", ignoreCase = true))
+    )
+
     private data class ConnectionAttach(
         val client: JsonRpcClient,
         val outcome: AttachOutcome,
@@ -2987,16 +2993,16 @@ class ChatSession(
             throw e
         } catch (e: Exception) {
             // Not left "Attaching": the chat shows the failure with its retry, as a failed send's attach does.
-            _state.update {
-                if (it.attachment !is Attachment.Attaching) it
-                else it.copy(
-                    attachment = Attachment.Failed(e.message ?: "Couldn't open the session."),
-                    // As runCatchingAttach: a chat the gateway turned down has no turn left to follow.
-                    running = it.running && e !is RpcException,
-                    turnStartedAtMillis = it.turnStartedAtMillis.takeIf { _ -> it.running && e !is RpcException },
-                    turnStartSource = if (it.running && e !is RpcException) it.turnStartSource else TurnStartSource.None,
-                )
-            }
+                _state.update {
+                    if (it.attachment !is Attachment.Attaching) it
+                    else it.copy(
+                        attachment = Attachment.Failed(e.message ?: "Couldn't open the session.", notFound = isSessionNotFound(e)),
+                        // As runCatchingAttach: a chat the gateway turned down has no turn left to follow.
+                        running = it.running && e !is RpcException,
+                        turnStartedAtMillis = it.turnStartedAtMillis.takeIf { _ -> it.running && e !is RpcException },
+                        turnStartSource = if (it.running && e !is RpcException) it.turnStartSource else TurnStartSource.None,
+                    )
+                }
             throw SteerNotSent(e)
         }
         val freshGeneration = executionGeneration?.takeIf { _state.value.running } ?: return null
@@ -4176,6 +4182,7 @@ class ChatSession(
                     it.copy(
                         historyLoaded = true,
                         historyError = result.errorMessage,
+                        historyNotFound = gone,
                         // Gone from the gateway (deleted elsewhere, or with its bot): nothing of it is still running.
                         running = nextRunning,
                         turnStartedAtMillis = it.turnStartedAtMillis.takeIf { _ -> nextRunning },
@@ -4532,6 +4539,7 @@ class ChatSession(
             historyLoaded = true,
             // Laid out again, the rows read no better than before: a failed read still shows as one.
             historyError = if (relaid) state.historyError else null,
+            historyNotFound = if (relaid) state.historyNotFound else false,
             savedCopyAt = savedCopyAt,
             olderMessages = older,
         )
@@ -4613,6 +4621,7 @@ class ChatSession(
     } catch (e: StaleResume) {
         AttachOutcome.Stale
     } catch (e: Exception) {
+        val notFound = isSessionNotFound(e)
         val permanent = e is RpcException && (
             e.reason in durableRefusals || (e.code == 4007 && e.message == "session not found")
         )
@@ -4625,7 +4634,7 @@ class ChatSession(
                 sameClient && it.attachment is Attachment.Attaching
             }
             if (!canWrite) it else it.copy(
-                attachment = if (keepBanner) it.attachment else Attachment.Failed(e.message ?: "Couldn't open the session."),
+                attachment = if (keepBanner) it.attachment else Attachment.Failed(e.message ?: "Couldn't open the session.", notFound = notFound),
                 // The gateway itself turned the chat down (gone with its deleted bot, say): no turn of it can be
                 // followed, so none shows as running, nor keeps "Working…" in the shade. A lost link isn't that.
                 running = it.running && e !is RpcException,
@@ -4659,7 +4668,7 @@ class ChatSession(
             // Not left "Attaching": a stored chat shows the failure with its retry; a new one is made again on the next send.
             _state.update {
                 if (connectedClient() !== client || it.attachment !is Attachment.Attaching) it
-                else it.copy(attachment = if (stored) Attachment.Failed(e.message ?: "Couldn't open the session.") else Attachment.Detached)
+                else it.copy(attachment = if (stored) Attachment.Failed(e.message ?: "Couldn't open the session.", notFound = isSessionNotFound(e)) else Attachment.Detached)
             }
             throw e
         }

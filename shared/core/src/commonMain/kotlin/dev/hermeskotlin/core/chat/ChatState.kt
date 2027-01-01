@@ -258,7 +258,7 @@ sealed interface Attachment {
         internal val resumedFrom: String? = null,
     ) : Attachment
 
-    data class Failed(val message: String) : Attachment
+    data class Failed(val message: String, val notFound: Boolean = false) : Attachment
 }
 
 /**
@@ -302,6 +302,8 @@ data class ChatState(
     val yolo: Boolean? = null,
     val historyLoaded: Boolean = false,
     val historyError: String? = null,
+    /** True when the last transcript read answered HTTP 404 (not found in this profile/gateway). */
+    val historyNotFound: Boolean = false,
     /**
      * When the copy of the transcript shown was saved on this device (epoch ms): the gateway couldn't be read
      * ([historyError] says why). Null once the transcript comes from the gateway.

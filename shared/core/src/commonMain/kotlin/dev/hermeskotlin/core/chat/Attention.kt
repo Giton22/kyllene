@@ -51,6 +51,7 @@ data class LiveAttention(
     val openChat: ChatState? = null,
     val running: Map<String, Boolean> = emptyMap(),
     val waiting: Map<String, Waiting> = emptyMap(),
+    val openProfile: String? = null,
 )
 
 /**
@@ -104,6 +105,7 @@ class AttentionTracker(
             live, open,
             running(links, profiles, turns, attached, live),
             waiting(links, profiles, requests, attached, turns, live),
+            openProfile = openPair?.first,
         )
     }.stateIn(scope, SharingStarted.WhileSubscribed(), LiveAttention())
 

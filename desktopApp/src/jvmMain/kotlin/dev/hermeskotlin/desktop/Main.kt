@@ -379,7 +379,9 @@ fun main(args: Array<String>) {
                     return
                 }
                 show()
-                answer.sessionId?.let { links.open(it, title = null) }
+                answer.sessionId?.let {
+                    links.open(it, title = null, gatewayUrl = answer.gatewayUrl, profile = answer.profile, profileKnown = answer.profileKnown)
+                }
                 return
             }
             if (handleQuickEntryLink(link) { quickOpen = true; quickRaise++ }) return
@@ -467,7 +469,18 @@ fun main(args: Array<String>) {
                 // main window mustn't then come forward over.
                 val linuxOwner = lastLinuxOwner?.takeIf { linuxNotices != null && it.current() }
                 if (linuxOwner != null) linuxOwner.open() else show()
-                if (linuxNotices == null) lastNotice?.sessionId?.let { links.open(it, lastNotice?.chatTitle) }
+                if (linuxNotices == null) lastNotice?.let { notice ->
+                    notice.sessionId?.let { id ->
+                        val source = notice.origin?.session
+                        links.open(
+                            id,
+                            notice.chatTitle,
+                            gatewayUrl = source?.gateway?.value,
+                            profile = source?.profile,
+                            profileKnown = source != null,
+                        )
+                    }
+                }
                 lastNotice = null
                 lastLinuxOwner = null
             },

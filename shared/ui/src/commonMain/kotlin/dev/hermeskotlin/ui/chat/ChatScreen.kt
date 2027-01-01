@@ -493,6 +493,8 @@ fun ChatScreen(
     greetingPlaces: GreetingPlaces? = null,
     filesOpen: Boolean = false,
     onCloseFiles: () -> Unit = {},
+    /** Reopens a chat in another profile when Retry locates it there. */
+    onRelocateChat: (String, String?, String?) -> Unit = { _, _, _ -> },
 ) {
     LaunchedEffect(target) { viewModel.open(target) }
     val transcript = viewModel.transcript.collectAsStateWithLifecycle().value
@@ -694,6 +696,7 @@ fun ChatScreen(
                 ChatRequest.PickModel -> modelsOpen = true
                 ChatRequest.BrowseSessions -> onOpenSidebar()
                 is ChatRequest.OpenChat -> onOpenChat(request.storedSessionId, request.title)
+                is ChatRequest.RelocateChat -> onRelocateChat(request.storedSessionId, request.title, request.profile)
                 is ChatRequest.SwitchProfile -> onSwitchProfile(request.profile)
                 ChatRequest.OpenPets -> petsOpen = true
                 ChatRequest.OpenJourney -> journeyOpen = true

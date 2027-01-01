@@ -12,7 +12,9 @@ import dev.hermeskotlin.core.cache.OfflineCache
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 import dev.hermeskotlin.ui.chat.BotIdentity
+import dev.hermeskotlin.core.chat.Attachment
 import dev.hermeskotlin.core.chat.ChatHost
+import dev.hermeskotlin.core.chat.ChatLink
 import dev.hermeskotlin.core.chat.ChatSession
 import dev.hermeskotlin.core.chat.ChatLinks
 import dev.hermeskotlin.core.chat.ComposeDraft
@@ -26,12 +28,16 @@ import dev.hermeskotlin.core.gateway.ClientCertAliases
 import dev.hermeskotlin.core.gateway.GatewayFailover
 import dev.hermeskotlin.core.gateway.GatewayList
 import dev.hermeskotlin.core.gateway.GatewayRepository
+import dev.hermeskotlin.core.gateway.GatewayUrl
 import dev.hermeskotlin.core.inbox.InboxStore
 import dev.hermeskotlin.ui.inbox.ReportChat
 import dev.hermeskotlin.core.gateway.SavedGateway
 import dev.hermeskotlin.core.profiles.ProfileStore
+import dev.hermeskotlin.core.profiles.ProfilesApi
 import dev.hermeskotlin.core.bots.BotsApi
+import dev.hermeskotlin.core.sessions.SessionProfileLookup
 import dev.hermeskotlin.core.sessions.SessionsApi
+import dev.hermeskotlin.core.sessions.resolveSessionProfile
 import dev.hermeskotlin.core.settings.SettingsStore
 import dev.hermeskotlin.core.settings.CallTarget
 import dev.hermeskotlin.core.settings.AppSettings
@@ -41,6 +47,7 @@ import dev.hermeskotlin.core.network.ApiResult
 import dev.hermeskotlin.core.network.errorMessage
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.TimeoutCancellationException
 import dev.hermeskotlin.core.push.PushSetup
 import dev.hermeskotlin.core.sessions.SeenStore
@@ -136,6 +143,8 @@ class AppViewModel(
     private val failover: GatewayFailover = GatewayFailover(),
     /** Aliases picked on the Connect screen before their gateway is saved; saved gateways carry their own. */
     private val certs: ClientCertAliases,
+    /** Profiles directory, used to locate a session's profile when an external link does not carry one. */
+    private val profilesApi: ProfilesApi? = null,
 ) : ViewModel() {
 
     /** The offer to restore a backup found on the gateway just signed in to. */
@@ -288,32 +297,131 @@ class AppViewModel(
                     if (!link.current()) return@collect
                     _openingLink.value = true
                     try {
-                        cancelPendingCall()
-                        if (link.draft?.start == DraftStart.VoiceChat) {
-                            openDefaultCall()
-                            return@collect
-                        }
-                        val open = (_route.value as? Route.Chat)?.target?.storedSessionId
-                        val bot = link.bot
-                        val stored = link.storedSessionId
-                        when {
-                            bot != null -> {
-                                val readUpTo = stored?.let { lastLook(it, profile = bot) }
-                                if (link.current()) openBotLink(bot, link.title, stored, link.draft, readUpTo)
-                            }
-                            stored == null -> if (link.chooseTarget) _sharePicker.value = link.draft else newChat(link.draft)
-                            open != stored -> openSession(stored, link.title ?: getString(Res.string.app_chat_fallback_title), lastLook(stored, currentProfile()))
-                            // Usually the notification is for the chat left open: the reply came in while away.
-                            // It stays open, with the line placed from the last look.
-                            else -> (_route.value as? Route.Chat)?.let { route ->
-                                val readUpTo = lastLook(stored, route.target.profile)
-                                _route.value = Route.Chat(route.target.copy(readUpTo = readUpTo))
-                            }
-                        }
+                        handleLink(link)
                     } finally {
                         _openingLink.value = false
                     }
                 }
+        }
+    }
+
+    private data class GatewayResolution(val gateway: SavedGateway, val switchNeeded: Boolean)
+
+    private suspend fun resolveLinkGateway(gatewayUrl: String?, current: SavedGateway): GatewayResolution? {
+        if (gatewayUrl.isNullOrBlank()) return GatewayResolution(current, switchNeeded = false)
+        val wanted = GatewayUrl.parseOrNull(gatewayUrl)?.value ?: gatewayUrl
+        if (wanted == current.gatewayUrl.value) return GatewayResolution(current, switchNeeded = false)
+        val list = gateways.all()
+        val matched = list.find(gatewayUrl) ?: list.gateways.firstOrNull { it.gatewayUrl.value == wanted } ?: return null
+        val currentSaved = list.find(current.url) ?: current
+        if (currentSaved.group != null && matched.group == currentSaved.group) {
+            return GatewayResolution(current, switchNeeded = false)
+        }
+        return GatewayResolution(matched, switchNeeded = true)
+    }
+
+    private suspend fun resolveLinkProfile(gateway: SavedGateway, sessionId: String, preferred: String?): String? {
+        val api = profilesApi ?: return preferred
+        val lookup = withTimeoutOrNull(PROFILE_RESOLVE_TIMEOUT_MS) {
+            resolveSessionProfile(sessions, api, gateway.gatewayUrl, sessionId, preferred)
+        }
+        return (lookup as? SessionProfileLookup.Found)?.profile ?: preferred
+    }
+
+    private suspend fun handleLink(link: ChatLink) {
+        cancelPendingCall()
+        val generation = callGeneration
+        if (link.draft?.start == DraftStart.VoiceChat) {
+            openDefaultCall()
+            return
+        }
+        val startRoute = _route.value as? Route.Chat ?: return
+        val currentGateway = startRoute.gateway
+        val bot = link.bot
+        val stored = link.storedSessionId
+        if (bot == null && stored == null) {
+            if (link.chooseTarget) _sharePicker.value = link.draft else newChat(link.draft)
+            return
+        }
+        val resolvedGateway = resolveLinkGateway(link.gatewayUrl, currentGateway) ?: return
+        if (generation != callGeneration || !link.current()) return
+        val targetGateway = resolvedGateway.gateway
+        val switchNeeded = resolvedGateway.switchNeeded
+        if (switchNeeded && !auth.hasStoredSession(targetGateway.gatewayUrl)) {
+            if (_route.value != startRoute) return
+            userMoved()
+            failover.reset()
+            open(targetGateway)
+            return
+        }
+        val targetGatewayProfile = if (switchNeeded) profiles.get(targetGateway.gatewayUrl) else currentProfile()
+        if (generation != callGeneration || !link.current()) return
+
+        if (bot != null) {
+            val readUpTo = stored?.let { lastLookOn(targetGateway, it, profile = bot) }
+            if (generation != callGeneration || !link.current()) return
+            if (switchNeeded) {
+                val name = link.title?.takeIf { it.isNotBlank() } ?: Bot(name = bot).label
+                userMoved()
+                failover.reset()
+                if (stored != null) {
+                    val target = ChatTarget(
+                        targetGateway,
+                        stored,
+                        name,
+                        profile = bot,
+                        bot = BotIdentity(bot, name, chatsProfile = targetGatewayProfile),
+                        draft = link.draft,
+                        readUpTo = readUpTo,
+                    )
+                    open(targetGateway, target = target, stillOn = startRoute)
+                } else if (open(targetGateway, stillOn = startRoute) && generation == callGeneration && link.current()) {
+                    openBotLink(bot, link.title, null, link.draft, readUpTo)
+                }
+            } else {
+                openBotLink(bot, link.title, stored, link.draft, readUpTo)
+            }
+            return
+        }
+
+        val sessionId = stored ?: return
+        val targetProfile = if (link.profileKnown) {
+            link.profile
+        } else {
+            resolveLinkProfile(targetGateway, sessionId, preferred = targetGatewayProfile)
+        }
+        if (generation != callGeneration || !link.current()) return
+        val readUpTo = lastLookOn(targetGateway, sessionId, targetProfile)
+        if (generation != callGeneration || !link.current()) return
+        val title = link.title ?: getString(Res.string.app_chat_fallback_title)
+        if (switchNeeded) {
+            userMoved()
+            failover.reset()
+            open(
+                targetGateway,
+                target = ChatTarget(targetGateway, sessionId, title, profile = targetProfile, readUpTo = readUpTo),
+                stillOn = startRoute,
+            )
+            return
+        }
+        val currentRoute = _route.value as? Route.Chat ?: return
+        val openTarget = currentRoute.target
+        val sameOpenChat = openTarget.gateway.url == targetGateway.url &&
+            openTarget.storedSessionId == sessionId &&
+            openTarget.profile == targetProfile &&
+            openTarget.bot == null
+        if (sameOpenChat) {
+            // Usually the notification is for the chat left open: the reply came in while away.
+            // It stays open, with the line placed from the last look; retry if it previously failed.
+            _route.value = Route.Chat(openTarget.copy(readUpTo = readUpTo))
+            val live = host.session.value?.takeIf {
+                it.gateway == targetGateway.gatewayUrl && it.profile == targetProfile && it.state.value.storedSessionId == sessionId
+            }
+            if (live != null && (live.state.value.historyError != null || live.state.value.attachment is Attachment.Failed)) {
+                live.retry()
+            }
+        } else {
+            openSession(sessionId, title, readUpTo, profile = targetProfile)
         }
     }
 
@@ -511,10 +619,21 @@ class AppViewModel(
     }
 
     /** Opens a stored chat; [readUpTo] is how far it had been read, when it has new messages since. */
-    fun openSession(sessionId: String, title: String?, readUpTo: Double? = null, draft: ComposeDraft? = null) {
+    fun openSession(
+        sessionId: String,
+        title: String?,
+        readUpTo: Double? = null,
+        draft: ComposeDraft? = null,
+        profile: String? = currentProfile(),
+    ) {
         cancelPendingCall()
         val gateway = signedInGateway() ?: return
-        _route.value = Route.Chat(ChatTarget(gateway, sessionId, title, profile = currentProfile(), readUpTo = readUpTo, draft = draft))
+        _route.value = Route.Chat(ChatTarget(gateway, sessionId, title, profile = profile, readUpTo = readUpTo, draft = draft))
+    }
+
+    /** Reopens [sessionId] in [profile] after a not-found retry locates the chat in another profile. */
+    fun openSessionInProfile(sessionId: String, title: String?, profile: String?) {
+        openSession(sessionId, title, profile = profile)
     }
 
     /**
@@ -831,6 +950,7 @@ class AppViewModel(
         val signedIn = auth.hasStoredSession(gateway.gatewayUrl)
         if (stillOn != null && (!signedIn || gateways.all().find(gateway.url) == null)) return false
         val loaded = if (signedIn && target == null) loadHome(gateway, fresh) else null
+        val targetChatsProfile = if (signedIn && target != null) profiles.get(gateway.gatewayUrl) else null
         if (stillOn != null && _route.value != stillOn) return false
         gateways.select(gateway.url)
         if (stillOn != null && _route.value != stillOn) {
@@ -844,7 +964,10 @@ class AppViewModel(
         host.close()
         _route.value = when {
             !signedIn -> Route.SignIn(gateway)
-            target != null -> Route.Chat(target.also(::followBotChat))
+            target != null -> {
+                _chatsProfile.value = targetChatsProfile
+                Route.Chat(target.also(::followBotChat))
+            }
             else -> buildHome(gateway, loaded!!)
         }
         if (signedIn) connection.start(gateway.gatewayUrl)
@@ -884,14 +1007,16 @@ class AppViewModel(
      * means something came in, so the "New messages" line goes above whatever is newer than this; when
      * nothing is, there's no line.
      */
-    private suspend fun lastLook(sessionId: String, profile: String?): Double? {
-        val gateway = signedInGateway() ?: return null
-        return seen?.lastLook(gateway.gatewayUrl, sessionId, profile)
-    }
+    private suspend fun lastLookOn(gateway: SavedGateway, sessionId: String, profile: String?): Double? =
+        seen?.lastLook(gateway.gatewayUrl, sessionId, profile)
 
     private fun signedInGateway(): SavedGateway? = (_route.value as? Route.Chat)?.gateway
 
     private fun currentProfile(): String? = _chatsProfile.value
 
     private fun currentGateway(): SavedGateway? = (_route.value as? Route.SignIn)?.gateway ?: signedInGateway()
+
+    private companion object {
+        const val PROFILE_RESOLVE_TIMEOUT_MS = 4_000L
+    }
 }

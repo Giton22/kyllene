@@ -164,7 +164,7 @@ class SessionWatcherTest {
         val end = async { watcher.turnEnds.first() }
         runCurrent()
         sockets.last().push(event("message.complete", "rt-a", """{"text":"All done.","status":"complete"}"""))
-        assertEquals(WatchedTurnEnd("a", "Chat a", "All done.", TurnOutcome.Complete, null), end.await())
+        assertEquals(WatchedTurnEnd("a", "Chat a", "All done.", TurnOutcome.Complete, null, gateway = FakeGateway.URL), end.await())
         assertTrue(watcher.chats.value.getValue("a").requests.isEmpty())
     }
 
@@ -468,7 +468,7 @@ class SessionWatcherTest {
         activateRunning = false
         live.value = listOf(Row("a", "working"))
         val watcher = setup().watcher
-        assertEquals(WatchedTurnEnd("a", "Chat a", null, TurnOutcome.Complete, null), watcher.turnEnds.first())
+        assertEquals(WatchedTurnEnd("a", "Chat a", null, TurnOutcome.Complete, null, gateway = FakeGateway.URL), watcher.turnEnds.first())
     }
 
     @Test
@@ -490,7 +490,7 @@ class SessionWatcherTest {
         sockets.last().push(event("message.complete", "rt-a", """{"text":"All done.","status":"complete"}"""))
         runCurrent()
         collecting.cancel()
-        assertEquals(listOf(WatchedTurnEnd("a", "Chat a", "All done.", TurnOutcome.Complete, null)), ends)
+        assertEquals(listOf(WatchedTurnEnd("a", "Chat a", "All done.", TurnOutcome.Complete, null, gateway = FakeGateway.URL, launchScope = true)), ends)
         // The run's turn is over all the same: nothing waits on the user any more.
         assertTrue(watcher.chats.value.getValue("run").requests.isEmpty())
     }
@@ -500,7 +500,7 @@ class SessionWatcherTest {
         activateRunning = false
         live.value = listOf(Row("run", "working", source = "cron"), Row("a", "working"))
         val watcher = setup().watcher
-        assertEquals(WatchedTurnEnd("a", "Chat a", null, TurnOutcome.Complete, null), watcher.turnEnds.first())
+        assertEquals(WatchedTurnEnd("a", "Chat a", null, TurnOutcome.Complete, null, gateway = FakeGateway.URL), watcher.turnEnds.first())
         watcher.chats.first { "run" in it && "a" in it }
         val more = mutableListOf<WatchedTurnEnd>()
         val collecting = launch { watcher.turnEnds.collect { more += it } }
@@ -537,7 +537,7 @@ class SessionWatcherTest {
         val end = async { watcher.turnEnds.first() }
         runCurrent()
         sockets.last().push(event("message.complete", "rt-b", """{"text":"All done.","status":"complete"}"""))
-        assertEquals(WatchedTurnEnd("b", "Chat b", "All done.", TurnOutcome.Complete, null), end.await())
+        assertEquals(WatchedTurnEnd("b", "Chat b", "All done.", TurnOutcome.Complete, null, gateway = FakeGateway.URL, launchScope = true), end.await())
     }
 
     @Test
