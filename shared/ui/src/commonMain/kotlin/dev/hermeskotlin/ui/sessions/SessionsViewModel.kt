@@ -60,6 +60,7 @@ import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.runningFold
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -340,9 +341,6 @@ class SessionsViewModel(
     private val _state = MutableStateFlow(SessionsUiState())
     val state: StateFlow<SessionsUiState> = _state.asStateFlow()
 
-    private val unreadChats = UnreadChats(api)
-    internal fun checkedChats(rows: Flow<List<SessionSummary>>) = unreadChats.watch(rows, seen, bound, listReads)
-
     /** Whether the list is on screen ([setVisible]): the sidebar stays composed while closed. */
     private val visible = MutableStateFlow(false)
 
@@ -353,7 +351,7 @@ class SessionsViewModel(
      */
     val statuses: StateFlow<Map<String, RowStatus>> = visible.flatMapLatest { shown ->
         if (!shown) return@flatMapLatest emptyFlow()
-        val chats = checkedChats(_state.map { it.sessions + it.searchResults.orEmpty() + it.projectSessions.orEmpty() })
+        val chats = checkedChats(_state.map { it.sessions + it.searchResults.orEmpty() + it.projectSessions.orEmpty() }, running)
         combine(chats, waiting, running) { checked, waiting, running ->
             checked.rows.mapNotNull { session ->
                 RowStatus(waiting[session.id], session.id in checked.unread, running[session.id] == true)
@@ -371,6 +369,17 @@ class SessionsViewModel(
 
     /** Each read of the list from the gateway, as it is asked for and once it has come back, and each time the link goes. */
     val listReads: SharedFlow<ListRead> = _listReads.asSharedFlow()
+
+    private val unreadChats = UnreadChats(
+        api,
+        _listReads.filter { it is ListRead.Done }.runningFold(0) { reads, _ -> reads + 1 }.stateIn(viewModelScope, SharingStarted.Eagerly, 0),
+    )
+
+    /** [rows] with which of them are unread. A chat in [running] shows no dot, so it is checked once its turn ends. */
+    internal fun checkedChats(
+        rows: Flow<List<SessionSummary>>,
+        running: Flow<Map<String, Boolean>> = flowOf(emptyMap()),
+    ): Flow<CheckedChats> = unreadChats.watch(rows, seen, bound, running)
 
     /** The list is on screen (the sidebar open or docked), or no longer is. */
     fun setVisible(shown: Boolean) {

@@ -331,7 +331,7 @@ class OtherChatsViewModel(
         viewModelScope.launch {
             chatShown.flatMapLatest { shown ->
                 if (!shown) return@flatMapLatest emptyFlow()
-                val chats = sessions.checkedChats(recentRows)
+                val chats = sessions.checkedChats(recentRows, running)
                 val listed = combine(chats, waiting, running, requestsByChat) { (rows, unread, pending), waiting, running, requests ->
                     Listed(
                         rows.map { s ->
@@ -457,10 +457,11 @@ class OtherChatsViewModel(
             }
             return CheckedReply(chat, profile, candidate, null)
         }
-        var result = api.messages(url, chat.id, limit = REPLY_ROWS, profile = profile, inlineImages = false)
+        suspend fun read(limit: Int, offset: Int = 0) = api.messages(url, chat.id, limit, profile, offset, inlineImages = false)
+        var result = read(UnreadChats.FIRST_ROWS)
         if (result is ApiResult.Unavailable && candidate.failures == 0) {
             delay(REPLY_RETRY_MS)
-            result = api.messages(url, chat.id, limit = REPLY_ROWS, profile = profile, inlineImages = false)
+            result = read(UnreadChats.FIRST_ROWS)
         }
         val page = result as? ApiResult.Success ?: return failed(result)
         // The Bot roster can lag behind a read on another client. The stored session row has the shared watermark.
@@ -471,11 +472,19 @@ class OtherChatsViewModel(
         val watermark = listOfNotNull(chat.readUpTo, botRead).filter { it.isFinite() && it > 0 }.maxOrNull()
         val cutoff = listOfNotNull(candidate.after, watermark).maxOrNull()
         val last = verifiedReplies[profile to chat.id]
-        val reply = page.value.messages.asReversed().firstNotNullOfOrNull { row ->
+        fun replyIn(rows: List<SessionMessage>) = rows.asReversed().firstNotNullOfOrNull { row ->
             if (watermark != null && (row.timestamp ?: Double.NEGATIVE_INFINITY) <= watermark) return@firstNotNullOfOrNull null
             row.bannerText(chat.bot != null)?.takeIf { row.isNewReply(cutoff, last, chat.activityAt) }?.let { ReplyMarker(row) to it }
         }
-        return CheckedReply(chat, profile, candidate, reply)
+        val newest = page.value.messages
+        replyIn(newest)?.let { return CheckedReply(chat, profile, candidate, it) }
+        // Rows from before the cutoff can't hold a new reply, so only a tail that starts after it is read further back.
+        val oldest = newest.firstOrNull()?.timestamp
+        if (newest.size < UnreadChats.FIRST_ROWS || oldest != null && cutoff != null && oldest < cutoff) {
+            return CheckedReply(chat, profile, candidate, null)
+        }
+        val older = read(REPLY_ROWS - UnreadChats.FIRST_ROWS, offset = UnreadChats.FIRST_ROWS)
+        return CheckedReply(chat, profile, candidate, replyIn((older as? ApiResult.Success ?: return failed(older)).value.messages))
     }
 
     private fun SessionMessage.isNewReply(after: Double?, last: ReplyMarker?, activityAt: Double?): Boolean {

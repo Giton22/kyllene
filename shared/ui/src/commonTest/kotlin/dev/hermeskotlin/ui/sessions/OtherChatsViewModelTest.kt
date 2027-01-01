@@ -77,6 +77,10 @@ class OtherChatsViewModelTest {
     private val titles = mutableMapOf<String, String>()
     private val readAt = mutableMapOf<String, Double>()
     private var transcript: String? = null
+
+    /** The chat's rows, oldest first, answered a page at a time; and each page's offset and limit, as asked for. */
+    private var history: List<String>? = null
+    private val historyPages = mutableListOf<Pair<Int, Int>>()
     private var failedHistoryReads = 0
     private val failedHistoryReadsByChat = mutableMapOf<String, Int>()
     private var failedBotDetailsReads = 0
@@ -141,7 +145,13 @@ class OtherChatsViewModelTest {
                         return@addHandler respond("{}", HttpStatusCode.ServiceUnavailable, json)
                     }
                     val text = Json.encodeToString(kotlinx.serialization.json.JsonPrimitive(replies[id].orEmpty()))
-                    val rows = transcript ?: """[{"role":"user","content":"go"},{"id":1,"role":"assistant","content":$text,"timestamp":${activity[id] ?: LOOKED + 100}}]"""
+                    val page = history?.let { all ->
+                        val offset = request.url.parameters["offset"]?.toInt() ?: 0
+                        val limit = request.url.parameters["limit"]!!.toInt()
+                        historyPages += offset to limit
+                        all.dropLast(offset).takeLast(limit).toString()
+                    }
+                    val rows = page ?: transcript ?: """[{"role":"user","content":"go"},{"id":1,"role":"assistant","content":$text,"timestamp":${activity[id] ?: LOOKED + 100}}]"""
                     respond("""{"session_id":"$id","messages":$rows}""", HttpStatusCode.OK, json)
                 }
                 path == "/api/sessions/bot-b" -> {
@@ -235,6 +245,26 @@ class OtherChatsViewModelTest {
         previewGate?.complete(Unit)
         advanceTimeBy(QUIET)
         assertEquals("Ready", vm.banner.value?.preview)
+    }
+
+    @Test
+    fun aBannerReadsOnlyTheNewestRowsUnlessTheReplyIsFurtherBack() = runTest(dispatcher) {
+        fun tools(count: Int, at: Double) = List(count) { """{"role":"tool","content":"Only a tool result","timestamp":$at}""" }
+        fun reply(text: String, at: Double) = """{"id":${at.toInt()},"role":"assistant","content":"$text","timestamp":$at}"""
+        val vm = watching()
+        val before = tools(50, at = 900.0)
+        history = before + reply("Ready", 1100.0)
+        replyIn("b")
+        assertEquals("Ready", vm.banner.value?.preview)
+        assertEquals(listOf(0 to 10), historyPages)
+
+        historyPages.clear()
+        history = history!! + reply("Then this", 1110.0) + tools(12, at = 1120.0)
+        activity["b"] = 1120.0
+        sessions.refresh()
+        advanceTimeBy(QUIET)
+        assertEquals("Then this", vm.banner.value?.preview)
+        assertEquals(listOf(0 to 10, 10 to 30), historyPages)
     }
 
     @Test
