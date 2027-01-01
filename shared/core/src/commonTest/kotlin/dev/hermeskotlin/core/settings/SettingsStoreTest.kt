@@ -140,6 +140,19 @@ class SettingsStoreTest {
     }
 
     @Test
+    fun readAloudDefaultsToTheGatewaysVoiceAndKeepsThePhonesChoice() = runTest {
+        val disk = InMemoryKeyValueStore()
+        // Settings saved before the option existed keep the gateway's voice.
+        disk.put("settings.v1", """{"theme":"Dark"}""")
+        val first = SettingsStore(disk, backgroundScope)
+        assertEquals(ReadAloudEngine.Gateway, first.settings.filterNotNull().first().readAloudEngine)
+
+        first.update { it.copy(readAloudEngine = ReadAloudEngine.Device) }
+        advanceUntilIdle()
+        assertEquals(ReadAloudEngine.Device, SettingsStore(disk, backgroundScope).settings.filterNotNull().first().readAloudEngine)
+    }
+
+    @Test
     fun dictationIsOnUnlessTurnedOff() = runTest {
         val disk = InMemoryKeyValueStore()
         // Settings saved before the option existed keep the mic.

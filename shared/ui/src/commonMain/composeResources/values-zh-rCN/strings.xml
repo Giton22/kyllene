@@ -132,6 +132,9 @@
     <string name="settings_dictate_with">听写方式</string>
     <string name="settings_dictate_device">手机的语音识别边听边写。手机没有语音识别时改用网关。</string>
     <string name="settings_dictate_gateway">在你说完后，由网关上该配置的语音转文字处理。</string>
+    <string name="settings_read_aloud_voice">朗读语音</string>
+    <string name="settings_read_aloud_gateway">网关上该配置的语音。</string>
+    <string name="settings_read_aloud_device">手机自带的文字转语音。网关无需配置语音。</string>
     <string name="dictation_device">设备</string>
     <string name="dictation_gateway">网关</string>
     <string name="settings_voice_pause">发送前停顿</string>

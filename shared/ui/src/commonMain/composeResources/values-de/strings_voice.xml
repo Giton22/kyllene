@@ -40,6 +40,8 @@
     <string name="voice_error_nothing_heard">Nichts verstanden.</string>
     <string name="voice_error_voice_reply">Die Antwort ließ sich nicht vertonen.</string>
     <string name="voice_error_play_reply">Die Antwort ließ sich nicht abspielen.</string>
+    <string name="voice_error_no_device_speech">Auf diesem Telefon konnte keine Sprachausgabe sprechen.</string>
+    <string name="voice_error_device_speech">Die Sprachausgabe des Telefons konnte die Antwort nicht vorlesen.</string>
     <string name="voice_error_call_on">Ein Anruf läuft.</string>
     <string name="voice_error_ended_elsewhere">Beendet für einen Sprachchat, der auf einem anderen Bildschirm gestartet wurde.</string>
     <string name="voice_error_live_start">Der Live-Anruf konnte nicht starten.</string>

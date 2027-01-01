@@ -40,6 +40,8 @@
     <string name="voice_error_nothing_heard">没有听到声音。</string>
     <string name="voice_error_voice_reply">无法为回复配音。</string>
     <string name="voice_error_play_reply">无法播放回复。</string>
+    <string name="voice_error_no_device_speech">此手机上没有可用的文字转语音引擎。</string>
+    <string name="voice_error_device_speech">手机的文字转语音无法朗读回复。</string>
     <string name="voice_error_call_on">正在通话中。</string>
     <string name="voice_error_ended_elsewhere">已结束：另一个界面开始了语音对话。</string>
     <string name="voice_error_live_start">无法开始实时通话。</string>

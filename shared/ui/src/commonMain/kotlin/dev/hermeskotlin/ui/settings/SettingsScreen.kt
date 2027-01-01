@@ -170,6 +170,7 @@ import dev.hermeskotlin.core.settings.TextSize
 import dev.hermeskotlin.core.settings.ThemeMode
 import dev.hermeskotlin.core.settings.VoicePause
 import dev.hermeskotlin.core.settings.DictationEngine
+import dev.hermeskotlin.core.settings.ReadAloudEngine
 import dev.hermeskotlin.core.settings.WallpaperStrength
 import dev.hermeskotlin.designsystem.AccentPalette
 import dev.hermeskotlin.designsystem.accent
@@ -952,6 +953,28 @@ internal fun SettingsView(
                             }
                             Divider()
                         }
+                    }
+                    if (!isDesktop) {
+                        Field(
+                            stringResource(Res.string.settings_read_aloud_voice),
+                            detail = when (settings.readAloudEngine) {
+                                ReadAloudEngine.Gateway -> stringResource(Res.string.settings_read_aloud_gateway)
+                                ReadAloudEngine.Device -> stringResource(Res.string.settings_read_aloud_device)
+                            },
+                        ) {
+                            // The control takes its labels as a plain lambda, so the words are resolved first.
+                            val readAloudLabels = mapOf(
+                                ReadAloudEngine.Gateway to stringResource(Res.string.dictation_gateway),
+                                ReadAloudEngine.Device to stringResource(Res.string.dictation_device),
+                            )
+                            SegmentedControl(
+                                options = listOf(ReadAloudEngine.Gateway, ReadAloudEngine.Device),
+                                selected = settings.readAloudEngine,
+                                onSelect = { engine -> onUpdate { it.copy(readAloudEngine = engine) } },
+                                optionLabel = { readAloudLabels.getValue(it) },
+                            )
+                        }
+                        Divider()
                     }
                     Field(stringResource(Res.string.settings_voice_pause), detail = stringResource(Res.string.settings_voice_pause_detail)) {
                         // The control takes its labels as a plain lambda, so the words are resolved first.

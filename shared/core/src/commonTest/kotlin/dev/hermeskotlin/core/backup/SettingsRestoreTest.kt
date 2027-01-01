@@ -5,6 +5,7 @@ import dev.hermeskotlin.core.network.HermesJson
 import dev.hermeskotlin.core.settings.AppSettings
 import dev.hermeskotlin.core.settings.CallTarget
 import dev.hermeskotlin.core.settings.DictationEngine
+import dev.hermeskotlin.core.settings.ReadAloudEngine
 import dev.hermeskotlin.core.settings.TextSize
 import dev.hermeskotlin.core.settings.ThemeMode
 import kotlinx.coroutines.test.runTest
@@ -113,7 +114,8 @@ class SettingsRestoreTest {
     private val phoneOnly = AppSettings(
         pebble = false, pebbleAnswers = true, pebblePrompts = listOf("Status?"), watchRings = false, phoneRings = true,
         phoneRingsTalk = false, quietHours = true, quietFrom = 60, quietUntil = 120, openWebLinksInBrowser = true,
-        dictationEngine = DictationEngine.Gateway, otherChatsVibrate = false, phoneToolsAsk = mapOf("phone_sound" to false),
+        dictationEngine = DictationEngine.Gateway, readAloudEngine = ReadAloudEngine.Device,
+        otherChatsVibrate = false, phoneToolsAsk = mapOf("phone_sound" to false),
     )
 
     @Test
@@ -150,7 +152,7 @@ class SettingsRestoreTest {
         install.current()
         install.settings.update { phoneOnly }
         val written = SettingsSection(install.settings, install.checks, install.gateways).export().jsonObject
-        for (key in listOf("pebble", "pebbleAnswers", "pebblePrompts", "watchRings", "phoneRings", "phoneRingsTalk", "quietHours", "quietFrom", "quietUntil", "openWebLinksInBrowser", "dictationEngine", "otherChatsVibrate", "phoneToolsAsk")) {
+        for (key in listOf("pebble", "pebbleAnswers", "pebblePrompts", "watchRings", "phoneRings", "phoneRingsTalk", "quietHours", "quietFrom", "quietUntil", "openWebLinksInBrowser", "dictationEngine", "readAloudEngine", "otherChatsVibrate", "phoneToolsAsk")) {
             assertTrue(key in written, key)
         }
     }

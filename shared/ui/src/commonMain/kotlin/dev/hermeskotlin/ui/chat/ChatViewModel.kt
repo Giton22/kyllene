@@ -59,6 +59,7 @@ import dev.hermeskotlin.core.sessions.SeenStore
 import dev.hermeskotlin.core.sessions.SessionsApi
 import dev.hermeskotlin.core.settings.SettingsStore
 import dev.hermeskotlin.core.settings.AppSettings
+import dev.hermeskotlin.core.settings.ReadAloudEngine
 import dev.hermeskotlin.core.settings.RunningSend
 import dev.hermeskotlin.core.settings.ThemeMode
 import dev.hermeskotlin.core.pet.PetApi
@@ -74,6 +75,8 @@ import dev.hermeskotlin.core.voice.SpeechStreams
 import dev.hermeskotlin.core.voice.VoiceRecorder
 import dev.hermeskotlin.core.voice.DeviceDictation
 import dev.hermeskotlin.core.voice.DeviceLock
+import dev.hermeskotlin.core.voice.DeviceSpeech
+import dev.hermeskotlin.core.voice.NoDeviceSpeech
 import dev.hermeskotlin.ui.voice.VoiceController
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.CoroutineScope
@@ -272,11 +275,14 @@ class ChatViewModel(
     nextPromptApi: NextPromptApi? = null,
     /** Keeps Read aloud going with the screen off; without it, leaving the app stops the reading. */
     readAloudKeepAlive: ReadAloudKeepAlive? = null,
+    /** The phone's own text-to-speech, for Read aloud with [ReadAloudEngine.Device]. */
+    deviceSpeech: DeviceSpeech = NoDeviceSpeech,
 ) : ViewModel(), ChatActions {
 
     /** Dictation, voice chat and Read aloud for the open chat. */
     val voice = VoiceController(
         audioApi, recorder, player, viewModelScope, appScope, voiceKeepAlive, deviceDictation,
+        deviceSpeech = deviceSpeech,
         speechStreams = speechStreams,
         deviceLock = deviceLock,
         liveCalls = liveCalls,
@@ -1936,7 +1942,8 @@ class ChatViewModel(
 
     override fun readAloud(key: String, text: String) {
         val target = target ?: return
-        voice.readAloud(key, text, target.gateway.gatewayUrl, target.profile)
+        val engine = settings.settings.value?.readAloudEngine ?: ReadAloudEngine.Gateway
+        voice.readAloud(key, text, target.gateway.gatewayUrl, target.profile, engine)
     }
 
     override fun stopReading() = voice.stopReading()

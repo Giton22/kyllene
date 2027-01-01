@@ -52,9 +52,9 @@ class DictationLanguageTest {
         composeRule.onNodeWithText("Deutsch").performScrollTo().performClick()
         composeRule.runOnIdle { assertEquals("de", settings.dictationLanguage) }
 
-        composeRule.onNode(hasText("Gateway") and isSelectable()).performScrollTo().performClick()
+        composeRule.onAllNodes(hasText("Gateway") and isSelectable())[0].performScrollTo().performClick()
         picker.assertDoesNotExist()
-        composeRule.onNode(hasText("Device") and isSelectable()).performScrollTo().performClick()
+        composeRule.onAllNodes(hasText("Device") and isSelectable())[0].performScrollTo().performClick()
         composeRule.onNodeWithText("Deutsch").assertExists()
         picker.performScrollTo().performClick()
         composeRule.onNode(hasText("System default") and isSelectable()).performScrollTo().performClick()

@@ -19,6 +19,7 @@ import dev.hermeskotlin.core.storage.desktopKeyValueStore
 import dev.hermeskotlin.core.storage.KeyValueStore
 import dev.hermeskotlin.core.storage.appDataDir
 import dev.hermeskotlin.core.voice.DeviceDictation
+import dev.hermeskotlin.core.voice.DeviceSpeech
 import dev.hermeskotlin.core.voice.FfmpegSpeechDecoder
 import dev.hermeskotlin.core.voice.LinuxSpeechPlayer
 import dev.hermeskotlin.core.voice.WebRtcSpeaker
@@ -28,6 +29,7 @@ import dev.hermeskotlin.core.voice.LiveCalls
 import dev.hermeskotlin.core.voice.LinuxLiveCall
 import dev.hermeskotlin.core.voice.WebRtcLivePeer
 import dev.hermeskotlin.core.voice.NoDeviceDictation
+import dev.hermeskotlin.core.voice.NoDeviceSpeech
 import dev.hermeskotlin.core.voice.NoSpeechPlayer
 import dev.hermeskotlin.core.voice.NoVoiceRecorder
 import dev.hermeskotlin.core.voice.SpeechPlayer
@@ -59,6 +61,7 @@ actual val platformModule: Module = module {
         else NoSpeechPlayer
     }
     single<DeviceDictation> { NoDeviceDictation }
+    single<DeviceSpeech> { NoDeviceSpeech }
     single { LiveCalls {
         if (nativeDesktopAudio()) {
             LinuxLiveCall { events -> WebRtcLivePeer(events, realAudio = true) }

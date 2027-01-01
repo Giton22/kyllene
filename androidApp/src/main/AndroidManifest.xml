@@ -71,6 +71,10 @@
         <intent>
             <action android:name="android.speech.RecognitionService" />
         </intent>
+        <!-- Read aloud on the phone can use the default text-to-speech engine. -->
+        <intent>
+            <action android:name="android.intent.action.TTS_SERVICE" />
+        </intent>
         <!-- The Alarms phone tool checks for a clock app before setting an alarm or timer. -->
         <intent>
             <action android:name="android.intent.action.SET_ALARM" />

@@ -157,6 +157,26 @@ object NoDeviceDictation : DeviceDictation {
     override fun finish() = Unit
 }
 
+/**
+ * The phone's own text-to-speech, for a reply Read aloud speaks on the device rather than the
+ * gateway: no request is sent, and the gateway needs no voice configured.
+ */
+interface DeviceSpeech {
+    /**
+     * Synthesizes [text] into a clip to play. Throws [DeviceSpeechUnavailable] when no engine on
+     * the phone could speak, and otherwise with a readable message when synthesis fails.
+     */
+    suspend fun speak(text: String): SpokenAudio
+}
+
+/** No text-to-speech engine on this phone could speak. */
+class DeviceSpeechUnavailable : Exception("No text-to-speech engine on this phone could speak.")
+
+/** A platform without on-device text-to-speech: Read aloud uses the gateway's voice. */
+object NoDeviceSpeech : DeviceSpeech {
+    override suspend fun speak(text: String): SpokenAudio = throw DeviceSpeechUnavailable()
+}
+
 /** Plays synthesized speech through the device speaker. */
 interface SpeechPlayer {
     /**

@@ -132,6 +132,9 @@
     <string name="settings_dictate_with">Dictar con</string>
     <string name="settings_dictate_device">El reconocimiento de voz del teléfono escribe mientras hablas. Usa el Gateway en un teléfono que no lo tenga.</string>
     <string name="settings_dictate_gateway">La transcripción de voz del perfil en el Gateway, cuando dejas de hablar.</string>
+    <string name="settings_read_aloud_voice">Voz de lectura en voz alta</string>
+    <string name="settings_read_aloud_gateway">La voz del perfil en el Gateway.</string>
+    <string name="settings_read_aloud_device">La síntesis de voz del teléfono. El Gateway no necesita ninguna voz.</string>
     <string name="dictation_device">Dispositivo</string>
     <string name="dictation_gateway">Gateway</string>
     <string name="settings_voice_pause">Pausa antes de enviar</string>

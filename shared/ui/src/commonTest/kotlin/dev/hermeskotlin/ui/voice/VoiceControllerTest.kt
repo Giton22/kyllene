@@ -9,9 +9,12 @@ import dev.hermeskotlin.core.network.createHttpClient
 import dev.hermeskotlin.core.sessions.SessionsApi
 import dev.hermeskotlin.core.storage.InMemoryKeyValueStore
 import dev.hermeskotlin.core.settings.DictationEngine
+import dev.hermeskotlin.core.settings.ReadAloudEngine
 import dev.hermeskotlin.core.voice.AudioApi
 import dev.hermeskotlin.core.voice.DeviceDictation
 import dev.hermeskotlin.core.voice.DeviceDictationUnavailable
+import dev.hermeskotlin.core.voice.DeviceSpeech
+import dev.hermeskotlin.core.voice.DeviceSpeechUnavailable
 import dev.hermeskotlin.core.voice.Recording
 import dev.hermeskotlin.core.voice.SpeechPlayer
 import dev.hermeskotlin.core.voice.SpokenAudio
@@ -53,7 +56,9 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import dev.hermeskotlin.ui.resources.Res
 import dev.hermeskotlin.ui.resources.voice_error_call_on
+import dev.hermeskotlin.ui.resources.voice_error_device_speech
 import dev.hermeskotlin.ui.resources.voice_error_ended_elsewhere
+import dev.hermeskotlin.ui.resources.voice_error_no_device_speech
 import dev.hermeskotlin.ui.resources.voice_error_nothing_heard
 import org.jetbrains.compose.resources.getString
 
@@ -838,6 +843,111 @@ class VoiceControllerTest {
         assertTrue(player.played.isEmpty())
         voice.dismissReadAloudError()
         assertEquals(ReadAloudState(), voice.reading.value)
+    }
+
+    /** The phone's own text-to-speech: each piece comes back as audio holding its own text. */
+    private class FakeDeviceSpeech(private val failure: Exception? = null) : DeviceSpeech {
+        val said = mutableListOf<String>()
+        override suspend fun speak(text: String): SpokenAudio {
+            said += text
+            failure?.let { throw it }
+            @OptIn(kotlin.io.encoding.ExperimentalEncodingApi::class)
+            return SpokenAudio(text.encodeToByteArray(), "audio/wav")
+        }
+    }
+
+    @Test
+    fun readAloudOnDeviceSpeaksThroughThePhoneAndNeverTheGateway() = runTest {
+        val requests = mutableListOf<HttpRequestData>()
+        val said = mutableListOf<String>()
+        val device = FakeDeviceSpeech()
+        val player = HeldPlayer()
+        val voice = VoiceController(
+            voiced(requests, said = said), FakeRecorder(), player, backgroundScope, backgroundScope,
+            deviceSpeech = device,
+        )
+
+        voice.readAloud("r1", "All green.", gateway, "work", ReadAloudEngine.Device)
+
+        assertEquals(ReadAloudState(), voice.reading.first { it.key == null })
+        assertEquals(listOf("All green."), device.said)
+        assertEquals(listOf("All green."), player.played)
+        assertTrue(said.isEmpty())
+        assertTrue(requests.none { it.url.encodedPath == "/api/audio/speak" })
+    }
+
+    @Test
+    fun readAloudOnDeviceAndGatewayKeepSeparateTakes() = runTest {
+        val said = mutableListOf<String>()
+        val device = FakeDeviceSpeech()
+        val player = HeldPlayer()
+        val voice = VoiceController(
+            voiced(mutableListOf(), said = said), FakeRecorder(), player, backgroundScope, backgroundScope,
+            deviceSpeech = device,
+        )
+
+        voice.readAloud("r1", "All green.", gateway, null, ReadAloudEngine.Device)
+        voice.reading.first { it.key == null }
+        voice.readAloud("r1", "All green.", gateway, null, ReadAloudEngine.Device)
+        voice.reading.first { it.key == null }
+        assertEquals(listOf("All green."), device.said)
+        assertTrue(said.isEmpty())
+
+        voice.readAloud("r1", "All green.", gateway, null, ReadAloudEngine.Gateway)
+        voice.reading.first { it.key == null }
+        assertEquals(listOf("All green."), said)
+        assertEquals(listOf("All green.", "All green.", "All green."), player.played)
+    }
+
+    @Test
+    fun aDeviceSettingOnAPlatformWithoutDeviceSpeechUsesTheGateway() = runTest {
+        val said = mutableListOf<String>()
+        val player = HeldPlayer()
+        val voice = VoiceController(voiced(mutableListOf(), said = said), FakeRecorder(), player, backgroundScope, backgroundScope)
+
+        voice.readAloud("r1", "All green.", gateway, null, ReadAloudEngine.Device)
+        voice.reading.first { it.key == null }
+
+        assertEquals(listOf("All green."), said)
+        assertEquals(listOf("All green."), player.played)
+    }
+
+    @Test
+    @JvmOnly
+    fun readAloudOnAPhoneWithoutDeviceSpeechSaysWhy() = runTest {
+        val requests = mutableListOf<HttpRequestData>()
+        val player = HeldPlayer()
+        val device = FakeDeviceSpeech(failure = DeviceSpeechUnavailable())
+        val voice = VoiceController(
+            voiced(requests), FakeRecorder(), player, backgroundScope, backgroundScope,
+            deviceSpeech = device,
+        )
+
+        voice.readAloud("r1", "Hello there.", gateway, null, ReadAloudEngine.Device)
+
+        val failed = voice.reading.first { it.key == null }
+        assertEquals(getString(Res.string.voice_error_no_device_speech), failed.error)
+        assertTrue(player.played.isEmpty())
+        assertTrue(requests.none { it.url.encodedPath == "/api/audio/speak" })
+    }
+
+    @Test
+    @JvmOnly
+    fun readAloudWhenDeviceSpeechFailsSaysWhy() = runTest {
+        val requests = mutableListOf<HttpRequestData>()
+        val player = HeldPlayer()
+        val device = FakeDeviceSpeech(failure = IllegalStateException("engine stopped"))
+        val voice = VoiceController(
+            voiced(requests), FakeRecorder(), player, backgroundScope, backgroundScope,
+            deviceSpeech = device,
+        )
+
+        voice.readAloud("r1", "Hello there.", gateway, null, ReadAloudEngine.Device)
+
+        val failed = voice.reading.first { it.key == null }
+        assertEquals(getString(Res.string.voice_error_device_speech), failed.error)
+        assertTrue(player.played.isEmpty())
+        assertTrue(requests.none { it.url.encodedPath == "/api/audio/speak" })
     }
 
     @Test
