@@ -56,6 +56,22 @@ class BotReplyThreadsTest {
     }
 
     @Test
+    fun contextSentWithImagesAloneLeavesNoText() {
+        val state = ChatState(
+            messages = listOf(ChatMessage.User("root", "Keyboards", rowId = 1)),
+            replyThreads = BotReplyThreads.fromMetadata(null).withTurn(1, 2, 3),
+        )
+        for (wire in listOf(requireNotNull(state.mainChatPrompt("")), state.threadPrompt(1, ""))) {
+            assertEquals("", wire.withoutThreadContext())
+            assertEquals("", wire.trim().withoutThreadContext())
+            val rows = listOf(SessionMessage(role = "user", id = 7, content = JsonPrimitive("$wire\n@image:/tmp/cat.jpg")))
+            val prompt = historyToMessages(rows).filterIsInstance<ChatMessage.User>().single()
+            assertEquals("", prompt.text)
+            assertEquals(listOf("cat.jpg"), prompt.attachments.map { it.name })
+        }
+    }
+
+    @Test
     fun standaloneCompactionRestatesOnlyTheVisibleMainChatPrompt() {
         val state = ChatState(replyThreads = BotReplyThreads.fromMetadata(null).withTurn(1, 2, 3))
         val wire = requireNotNull(state.mainChatPrompt("ok"))

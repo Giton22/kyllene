@@ -724,14 +724,13 @@ class ChatSession(
     ): SendOutcome {
         val trimmed = text.trim()
         if (trimmed.isEmpty() && attachments.isEmpty() && resent.isEmpty() && resentImages.isEmpty()) return SendOutcome.NotSent
-        // Desktop's fallback, so an image-only prompt still asks something.
-        val visible = trimmed.ifEmpty {
-            if (attachments.any { it.kind == AttachmentKind.Image } || resentImages.isNotEmpty()) IMAGE_ONLY_PROMPT else ""
-        }
+        // Images alone are a complete message: nothing is added that the user didn't write.
+        val visible = trimmed
+        val withImages = attachments.any { it.kind == AttachmentKind.Image } || resentImages.isNotEmpty()
         val context = replyThreadRoot?.let { root ->
             rows.firstOrNull { it.id == root }?.messageUid?.let { uid -> threadRootUids.update { it + (root to uid) } }
             _state.value.threadPrompt(root, "")
-        } ?: if (!hidden && display == null && voiceLive == null && visible.isNotEmpty() && !visible.startsWith("/")) {
+        } ?: if (!hidden && display == null && voiceLive == null && (visible.isNotEmpty() || withImages) && !visible.startsWith("/")) {
             _state.value.mainChatPrompt("")
         } else null
         val copiesBefore = when {
@@ -1406,7 +1405,7 @@ class ChatSession(
                     }
                     val prompts = historyToMessages(stored).filterIsInstance<ChatMessage.User>().filterNot { it.hidden }
                     // Any prompt past the ones shown before it: later prompts may follow it by a later check.
-                    // A file sent with no words: every text contains "", so only a prompt with attachments of its own counts.
+                    // Attachments sent with no words: every text contains "", so only a prompt with attachments of its own counts.
                     if (prompts.drop(before ?: 0).any { it.text.contains(visible) && (visible.isNotEmpty() || it.attachments.isNotEmpty()) }) return true
                 }
                 // A new chat's stored row only appears with its first prompt.

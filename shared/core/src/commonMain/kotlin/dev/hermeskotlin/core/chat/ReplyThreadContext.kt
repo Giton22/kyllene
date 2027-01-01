@@ -78,12 +78,15 @@ private fun String.contextPrefix(): String? {
     }
 }
 
-/** Standalone dashboards persist the same text they send to the model. */
+/**
+ * Standalone dashboards persist the same text they send to the model. Images sent alone leave the context
+ * with nothing after it, and no text of the user's to show.
+ */
 internal fun String.withoutThreadContext(): String {
     val prefix = contextPrefix() ?: return this
     val separator = if (substringBefore('\n').endsWith('\r')) "\r\n\r\n" else "\n\n"
     val header = substringBefore(separator)
-    if (header.length == length || header.length > 12_000) return this
+    if (header.length > 12_000) return this
     val payload = header.removePrefix(prefix)
     val quotes = try {
         Json.parseToJsonElement(payload) as? JsonArray ?: return this
@@ -91,7 +94,7 @@ internal fun String.withoutThreadContext(): String {
         return this
     }
     if (quotes.size > 3 || quotes.any { it !is JsonPrimitive || !it.isString }) return this
-    return substring(header.length + separator.length).ifBlank { this }
+    return drop(header.length + separator.length)
 }
 
 /** FTS can end the excerpt inside quoted context, before the person's words. */

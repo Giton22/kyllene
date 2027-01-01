@@ -89,9 +89,6 @@ class ShownAttachment(
     val original: ByteArray? = null,
 )
 
-/** Desktop's prompt when only images go out (`use-prompt-actions/submit.ts`). */
-internal const val IMAGE_ONLY_PROMPT = "What do you see in this image?"
-
 /** Where the expanded context starts: warnings first when there are any, then the attached blocks. */
 private val CONTEXT_FOOTER = Regex("""(?:^|\n)--- (?:Context Warnings|Attached Context) ---\s*\n""")
 
