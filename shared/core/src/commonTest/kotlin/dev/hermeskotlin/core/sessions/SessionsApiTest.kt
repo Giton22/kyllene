@@ -443,4 +443,47 @@ class SessionsApiTest {
         val api = api { respond("""{"detail":"Not authenticated"}""", HttpStatusCode.Unauthorized, json) }
         assertEquals(ApiResult.SessionExpired, api.delete(url, "s1"))
     }
+
+    @Test
+    fun titleSearchPagesTheWholeListAndMatchesTitlesOnThisSide() = runTest {
+        val queries = mutableListOf<String>()
+        val api = api { request ->
+            queries += request.url.encodedQuery
+            when (request.url.parameters["offset"]) {
+                "0" -> respond(
+                    """{"sessions":[{"id":"a","title":"Release notes"},{"id":"b","title":"Groceries"}],"total":101}""",
+                    HttpStatusCode.OK, json,
+                )
+                "100" -> respond(
+                    """{"sessions":[{"id":"a","title":"Release notes"},{"id":"c","title":"Old RELEASE"}],"total":101}""",
+                    HttpStatusCode.OK, json,
+                )
+                else -> error("unexpected offset ${request.url.encodedQuery}")
+            }
+        }
+
+        val rows = assertIs<ApiResult.Success<List<SessionSummary>>>(api.searchTitles(url, " release ")).value
+
+        assertEquals(listOf("a", "c"), rows.map { it.id })
+        assertEquals(
+            listOf(
+                "limit=100&offset=0&archived=include&order=recent",
+                "limit=100&offset=100&archived=include&order=recent",
+            ),
+            queries,
+        )
+    }
+
+    @Test
+    fun titleSearchKeepsSearchAndProfileScopedToTheReadersCall() = runTest {
+        val queries = mutableListOf<String>()
+        val api = api { request ->
+            queries += request.url.encodedQuery
+            respond("""{"sessions":[{"id":"a","title":"Deploy"}],"total":1}""", HttpStatusCode.OK, json)
+        }
+
+        assertIs<ApiResult.Success<List<SessionSummary>>>(api.searchTitles(url, "deploy", profile = "work"))
+
+        assertEquals("profile=work&limit=100&offset=0&archived=include&order=recent", queries.single())
+    }
 }
