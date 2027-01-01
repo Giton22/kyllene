@@ -28,6 +28,8 @@ import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.LocalIndication
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import dev.hermeskotlin.ui.clearOfWindowControls
@@ -1134,7 +1136,11 @@ internal fun ChatView(
     }
     val composerFocus = remember { FocusRequester() }
     var focusComment by remember { mutableStateOf<Long?>(null) }
-    val composerShown = !state.needsAnswer && voiceChat.phase == VoicePhase.Off
+    var voiceFolded by rememberSaveable { mutableStateOf(false) }
+    val voiceOn = voiceChat.phase != VoicePhase.Off
+    val voiceFull = voiceOn && !voiceFolded
+    // A folded live call has its own microphone. Typing still belongs to the open Hermes chat.
+    val composerShown = !state.needsAnswer && (!voiceOn || (voiceFolded && voiceChat.live))
     val commentHost = remember(comments, actions, composerShown) {
         if (!composerShown) return@remember null
         object : CommentHost {
@@ -1284,11 +1290,8 @@ internal fun ChatView(
         contentAlignment = Alignment.TopCenter,
     ) {
         // A voice chat fills the screen until folded to the panel over the chat; each new one opens full.
-        var voiceFolded by rememberSaveable { mutableStateOf(false) }
         var voiceCaptions by rememberSaveable { mutableStateOf(true) }
         var typeAfterVoice by remember { mutableStateOf(false) }
-        val voiceOn = voiceChat.phase != VoicePhase.Off
-        val voiceFull = voiceOn && !voiceFolded
         LaunchedEffect(voiceOn) { if (!voiceOn) voiceFolded = false }
         // A reply read aloud plays to its end with the phone put down, and stops if it leaves the chat
         // (regenerated, or a reload that keys it anew), so its Stop is never gone while it plays. Paused for a minute,
@@ -2013,9 +2016,12 @@ private fun ColumnScope.Dock(
                 }
             }
         }
-        if (!state.needsAnswer && voiceChat.phase != VoicePhase.Off) {
-            // Full screen, the voice screen has these; the panel would only animate unseen beneath it.
-            if (!voiceFull) {
+        if (!state.needsAnswer && voiceChat.phase != VoicePhase.Off && !voiceFull) {
+            // Leave room for typing when the keyboard opens. Keep the call controls at the visible edge.
+            val panel = if (composerShown) {
+                Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState(), reverseScrolling = true)
+            } else Modifier
+            Box(panel) {
                 VoicePanel(
                     hazeState = hazeState,
                     state = voiceChat,
@@ -2026,7 +2032,8 @@ private fun ColumnScope.Dock(
                     onSendNow = actions::sendVoiceNow,
                 )
             }
-        } else if (composerShown) {
+        }
+        if (composerShown) {
             Column(Modifier.onSizeChanged { onReferenceListsHeight(it.height) }) {
                 AnimatedVisibility(visible = mentions.isNotEmpty() && suggestions.isEmpty() && !listsAway, enter = fadeIn(), exit = fadeOut()) {
                     var shown by remember { mutableStateOf(mentions) }
@@ -2107,6 +2114,7 @@ private fun ColumnScope.Dock(
                 fold = composerFold,
                 hideKeyboard = hideKeyboard,
                 onShrink = onComposerShrink,
+                voiceActive = voiceChat.phase != VoicePhase.Off,
                 onOpenModels = onOpenModels,
                 onAttach = onAttach,
                 onDictate = onDictate,
@@ -5026,6 +5034,7 @@ private fun Composer(
     onShrink: (Int) -> Unit,
     onOpenModels: () -> Unit,
     onAttach: () -> Unit,
+    voiceActive: Boolean,
     onDictate: () -> Unit,
     onVoiceChat: () -> Unit,
     /** A prompt is being edited: it can't go out mid-turn, as the gateway won't cut the chat while a task runs. */
@@ -5144,9 +5153,9 @@ private fun Composer(
                         Box(Modifier.weight(1f).padding(start = 2.dp), contentAlignment = Alignment.CenterStart) {
                             ModelPill(state, picker, onClick = onOpenModels, compact = segments)
                         }
-                        if (showMic(dictation)) Snug { DictationButton(dictation, onClick = onDictate, enabled = connected) }
+                        if (!voiceActive && showMic(dictation)) Snug { DictationButton(dictation, onClick = onDictate, enabled = connected) }
                         // Voice chat waits for the task to end, so while one runs its place goes to the ways to send.
-                        if (hasSpeechPlayback && !state.running) Snug { VoiceChatButton(onClick = onVoiceChat, enabled = connected && !dictation.active) }
+                        if (!voiceActive && hasSpeechPlayback && !state.running) Snug { VoiceChatButton(onClick = onVoiceChat, enabled = connected && !dictation.active) }
                         // Stop is on the live task card above; a message typed meanwhile is queued or steers the task.
                         if (state.running && hasText && !editing && !editingQueued) {
                             if (command) {
@@ -5194,6 +5203,7 @@ private fun Composer(
                         focus.requestFocus()
                     },
                     onAttach = onAttach,
+                    voiceActive = voiceActive,
                     onDictate = onDictate,
                     onVoiceChat = onVoiceChat,
                 )
@@ -5272,6 +5282,7 @@ private fun FoldedComposer(
     canAttach: Boolean,
     onOpen: () -> Unit,
     onAttach: () -> Unit,
+    voiceActive: Boolean,
     onDictate: () -> Unit,
     onVoiceChat: () -> Unit,
 ) {
@@ -5296,9 +5307,9 @@ private fun FoldedComposer(
                 )
             }
         }
-        if (showMic(dictation)) Snug { DictationButton(dictation, onClick = onDictate, enabled = connected) }
+        if (!voiceActive && showMic(dictation)) Snug { DictationButton(dictation, onClick = onDictate, enabled = connected) }
         // Stop is on the live task card above, so this stays voice chat, which waits for the task to end.
-        if (hasSpeechPlayback) Snug { VoiceChatButton(onClick = onVoiceChat, enabled = connected && !dictation.active && !state.running) }
+        if (!voiceActive && hasSpeechPlayback) Snug { VoiceChatButton(onClick = onVoiceChat, enabled = connected && !dictation.active && !state.running) }
     }
 }
 
