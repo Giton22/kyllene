@@ -557,6 +557,8 @@ fun ChatScreen(
         }
     }
     var viewing by remember(conversationKey, target.nonce) { mutableStateOf<ViewerImage?>(null) }
+    // Restore only the tapped path on rotation. A different chat must never inherit a running page.
+    var htmlPath by key(conversationKey, target.nonce) { rememberSaveable { mutableStateOf<String?>(null) } }
     var previewing by remember(conversationKey, target.nonce) { mutableStateOf<GatewayFile?>(null) }
     // On a wide desktop window a file opens in a rail beside the chat, as Hermes Desktop's right panel, which
     // Ctrl+J puts away and brings back; a picture still opens in the picture viewer.
@@ -571,7 +573,7 @@ fun ChatScreen(
     // Over a sheet or a viewer, typing and shortcuts are the dialog's, not the chat's behind it.
     val processesShown = processesOpen && ownsTranscript
     val dialogOpen = modelsOpen || attachOpen || petsOpen || journeyOpen || usageOpen || processesShown ||
-        checkpointsOpen || controlOpen || filesSessionId != null || viewing != null || (previewing != null && !docked)
+        checkpointsOpen || controlOpen || filesSessionId != null || viewing != null || htmlPath != null || (previewing != null && !docked)
     val canThread = ownsTranscript && target.bot != null && state.replyThreads != null
     val threadRoot = replyThread.takeIf { canThread }
     LaunchedEffect(target, threadRoot, connected) {
@@ -863,6 +865,7 @@ fun ChatScreen(
         onOpenPets = { petsOpen = true },
         onOpenControl = viewModel::openControl,
         onViewImage = { viewing = it },
+        onOpenHtml = if (isDesktop || !ownsTranscript) null else { path -> htmlPath = path },
         // The same file again, after Ctrl+J put the rail away, still has to bring it back.
         onOpenFile = { previewing = it; railShown = true },
         onNotice = { notice = it },
@@ -978,6 +981,19 @@ fun ChatScreen(
         load = { viewModel.previewFile(it, target) },
         download = { viewModel.downloadFile(it, target) },
     )
+    htmlPath?.takeIf { ownsTranscript }?.let { path ->
+        key(conversationKey, target.nonce, path) {
+            WindowDialog(onDismissRequest = { htmlPath = null }, properties = fullScreenDialogProperties()) {
+                FileViewerPage(
+                    file = GatewayFile(path),
+                    onDismiss = { htmlPath = null },
+                    load = { viewModel.previewFile(it, target) },
+                    download = { viewModel.htmlDownload(it, target, preview = false) },
+                    htmlPreview = { viewModel.htmlDownload(it, target, preview = true) },
+                )
+            }
+        }
+    }
     val viewerMediaCache = rememberChatMediaCache(viewModel)
     val viewerMediaLoader = remember<suspend (String) -> ByteArray?>(viewModel) { { source -> viewModel.loadMedia(source) } }
     val viewerCachedMedia = remember<(String) -> ByteArray?>(viewModel) { { source -> viewModel.cachedMedia(source) } }
@@ -1097,6 +1113,7 @@ internal fun ChatView(
     onViewImage: (ViewerImage) -> Unit,
     /** A tapped link to a file on the gateway. */
     onOpenFile: (GatewayFile) -> Unit = {},
+    onOpenHtml: ((String) -> Unit)? = null,
     onNotice: (String) -> Unit,
     /** The chat background from Settings, drawn behind the conversation (and frosted under the composer). */
     wallpaper: ImageBitmap? = null,
@@ -1166,6 +1183,7 @@ internal fun ChatView(
         }
     }
     val screenProviders = arrayOf(
+        LocalOpenHtml provides onOpenHtml,
         LocalAgentScreenChat provides agentScreenChat,
         LocalScreenViews provides LocalAgentScreens.current.let { screens ->
             // Worked out again when a tool call changes, not on every token of a reply.

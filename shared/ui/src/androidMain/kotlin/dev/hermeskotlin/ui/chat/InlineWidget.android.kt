@@ -36,7 +36,13 @@ internal actual fun WidgetWebView(html: String, theme: WidgetTheme, name: String
     val context = LocalContext.current
     val failure = rememberUpdatedState(onFailure)
     val report = rememberUpdatedState(onReport)
-    val supported = remember { supportsWidgetIsolation(WebView.getCurrentWebViewPackage()?.versionName) }
+    val supported = remember {
+        try {
+            supportsWidgetIsolation(WebView.getCurrentWebViewPackage()?.versionName)
+        } catch (_: RuntimeException) {
+            false
+        }
+    }
     if (!supported) {
         val update = stringResource(Res.string.android_widget_update_webview)
         LaunchedEffect(Unit) { failure.value(update) }
@@ -46,7 +52,17 @@ internal actual fun WidgetWebView(html: String, theme: WidgetTheme, name: String
     val font = remember { widgetFont(context) }
     val document = remember(html, theme, font) { widgetDocument(html, theme, font) }
     val currentDocument = rememberUpdatedState(document)
-    val view = remember { createWidgetWebView(context, name, { currentDocument.value }, { report.value(it) }) { failure.value(failed.value) } }
+    val view = remember {
+        try {
+            createWidgetWebView(context, name, { currentDocument.value }, { report.value(it) }) { failure.value(failed.value) }
+        } catch (_: RuntimeException) {
+            null
+        }
+    }
+    if (view == null) {
+        LaunchedEffect(Unit) { failure.value(failed.value) }
+        return
+    }
     DisposableEffect(view) {
         onDispose { view.stopLoading(); view.destroy() }
     }
@@ -75,6 +91,9 @@ internal fun createWidgetWebView(context: Context, name: String, document: () ->
         layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         setBackgroundColor(Color.TRANSPARENT)
         contentDescription = name
+        isSaveEnabled = false
+        importantForAutofill = ViewGroup.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
+        setDownloadListener { _, _, _, _, _ -> }
         // Each drag goes to the widget or to the transcript, decided once from the widget's last report (as the title)
         // after a little movement, before the transcript's own touch slop: widgetKeepsDrag. A second finger (a pinch)
         // always stays in the widget. WebView owns clicks.
@@ -119,6 +138,11 @@ internal fun createWidgetWebView(context: Context, name: String, document: () ->
             // LocalDensity already includes Herald's and the system's text scales.
             textZoom = 100
             blockNetworkLoads = true
+        }
+        // Never load the supplied page if the provider did not apply the isolation settings.
+        if (!settings.blockNetworkLoads || settings.allowFileAccess || settings.allowContentAccess || settings.domStorageEnabled) {
+            destroy()
+            error("WebView isolation unavailable")
         }
         webChromeClient = object : WebChromeClient() {
             override fun onPermissionRequest(request: PermissionRequest) { request.deny() }

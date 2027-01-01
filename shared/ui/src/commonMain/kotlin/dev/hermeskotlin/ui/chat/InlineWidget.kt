@@ -133,12 +133,7 @@ private fun WidgetFrame(item: ReplyMedia, file: GatewayFile, files: WidgetFiles,
             }
         }
     }
-    fun css(color: Color) = cssColor(color.toArgb())
-    val theme = WidgetTheme(
-        css(Theme[colors][text]), css(Theme[colors][textTertiary]), css(Theme[colors][accent]),
-        css(Theme[colors][stroke]), css(Theme[colors][surface]), Theme[colors][background].luminance() < 0.5f,
-        Theme[typography][bodySmall].fontSize.value * LocalDensity.current.fontScale,
-    )
+    val theme = widgetTheme()
     InlineFilePreviewFrame(item, maxWidth = READING_WIDTH, download = { downloadWidget(files, file) }) {
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             val width = maxWidth
@@ -177,6 +172,16 @@ private fun WidgetFrame(item: ReplyMedia, file: GatewayFile, files: WidgetFiles,
                 }.padding(12.dp))
         }
     }
+}
+
+@Composable
+internal fun widgetTheme(): WidgetTheme {
+    fun css(color: Color) = cssColor(color.toArgb())
+    return WidgetTheme(
+        css(Theme[colors][text]), css(Theme[colors][textTertiary]), css(Theme[colors][accent]),
+        css(Theme[colors][stroke]), css(Theme[colors][surface]), Theme[colors][background].luminance() < 0.5f,
+        Theme[typography][bodySmall].fontSize.value * LocalDensity.current.fontScale,
+    )
 }
 
 @Composable

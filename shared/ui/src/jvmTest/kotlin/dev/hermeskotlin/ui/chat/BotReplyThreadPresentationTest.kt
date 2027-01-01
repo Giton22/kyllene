@@ -70,6 +70,34 @@ import kotlin.test.assertTrue
 @OptIn(ExperimentalTestApi::class)
 class BotReplyThreadPresentationTest {
     @Test
+    fun threadHtmlOpensOnlyOnTapAndUsesTheCurrentOwner() = runComposeUiTest {
+        val opened = mutableListOf<String>()
+        var active by mutableStateOf(true)
+        val chat = state.copy(messages = state.messages.dropLast(1) +
+            ChatMessage.Assistant("row-6", "MEDIA:/shared/guide.html", reactionRowId = 6))
+        setContent {
+            hermesTheme(AccentPalette.Blue)(ColorScheme.Dark) {
+                CompositionLocalProvider(LocalDesktopLayout provides false) {
+                    Conversation(chat, remember { PreviewChatActions() }, rail = null,
+                        onOpenHtml = if (active) ({ path -> opened.add(path) }) else null,
+                        threadOverlay = { ThreadPane(chat, docked = false) })
+                }
+            }
+        }
+        waitForIdle()
+        assertTrue(opened.isEmpty())
+        onNodeWithText("guide.html").performClick()
+        runOnIdle {
+            assertEquals(listOf("/shared/guide.html"), opened)
+            active = false
+        }
+        waitForIdle()
+        onNodeWithText("guide.html").performClick()
+        waitForIdle()
+        assertEquals(1, opened.size)
+    }
+
+    @Test
     fun threadInspectorResumesFromItsCursorOnWake() = runComposeUiTest {
         val idle = MutableStateFlow(false)
         val reads = mutableListOf<String?>()
@@ -577,6 +605,8 @@ class BotReplyThreadPresentationTest {
         onOpenModels: () -> Unit = {},
         onCloseReplyThread: (() -> Unit)? = null,
         onOpenReplyThread: (Long) -> Unit = {},
+        onOpenHtml: ((String) -> Unit)? = null,
+        threadOverlay: (@Composable () -> Unit)? = null,
         rail: (@Composable () -> Unit)?,
     ) {
         ChatView(
@@ -586,7 +616,7 @@ class BotReplyThreadPresentationTest {
             notice = null, actions = actions, onOpenReplyThread = onOpenReplyThread, onOpenSidebar = {},
             onNewChat = null, onOpenMenu = null, onOpenModels = onOpenModels, onAttach = {}, onDictate = {},
             onVoiceChat = {}, onOpenPets = {}, onViewImage = {}, onNotice = {}, rail = rail,
-            onCloseReplyThread = onCloseReplyThread,
+            onCloseReplyThread = onCloseReplyThread, onOpenHtml = onOpenHtml, threadOverlay = threadOverlay,
         )
     }
 

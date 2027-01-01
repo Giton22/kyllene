@@ -115,6 +115,9 @@ internal val LocalGalleryViewport = compositionLocalOf { 0.dp }
 
 internal val LocalCachedMedia = staticCompositionLocalOf<(String) -> ByteArray?> { { null } }
 
+/** Only Android chat attachments offer an interactive preview. */
+internal val LocalOpenHtml = staticCompositionLocalOf<((String) -> Unit)?> { null }
+
 /**
  * Scope-aware media cache and fresh file downloader provided by the live chat screen. Each message
  * and tool-completion revision supplies a scope so an overwritten same-path file never reads stale
@@ -476,12 +479,15 @@ internal fun ReplyFile(
         Spacer(Modifier.height(MinTouchTarget))
         return
     }
+    val openHtml = LocalOpenHtml.current
+    val html = if (!insidePreview && openHtml != null) htmlAttachment(item) else null
     val container = if (insidePreview) Modifier.fillMaxWidth() else Modifier
         .widthIn(max = 420.dp)
         .fillMaxWidth()
         .clip(shape)
         .border(1.dp, Theme[colors][stroke], shape)
         .background(Theme[colors][surface])
+        .then(if (html != null && openHtml != null) Modifier.clickable { openHtml(html.path) } else Modifier)
     val verticalPadding = if (insidePreview) 0.dp else 6.dp
     Row(
         container.padding(start = 14.dp, end = 4.dp, top = verticalPadding, bottom = verticalPadding),

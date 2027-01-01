@@ -188,6 +188,7 @@ sealed interface FileProblem {
     data object PdfBroken : FileProblem
     data object PdfNoRoom : FileProblem
     data object PdfDesktopLimit : FileProblem
+    data object HtmlEncoding : FileProblem
     data object WidgetNotHtml : FileProblem
     data object WidgetTooBig : FileProblem
     data object WidgetEmpty : FileProblem
@@ -213,6 +214,7 @@ private fun FileProblem.resource(): Pair<StringResource, String?>? = when (this)
     FileProblem.PdfBroken -> Res.string.chat_pdf_broken to null
     FileProblem.PdfNoRoom -> Res.string.chat_pdf_no_room to null
     FileProblem.PdfDesktopLimit -> Res.string.chat_pdf_desktop_limit to null
+    FileProblem.HtmlEncoding -> Res.string.chat_html_encoding to null
     FileProblem.WidgetNotHtml -> Res.string.chat_widget_not_html to null
     FileProblem.WidgetTooBig -> Res.string.chat_widget_too_big to null
     FileProblem.WidgetEmpty -> Res.string.chat_widget_empty to null
@@ -334,23 +336,29 @@ internal fun FileViewerPage(
     onOpenFile: (GatewayFile) -> Unit = {},
     onOpenPicture: (ViewerImage) -> Unit = {},
     pictures: LinkedPictures? = null,
+    htmlPreview: (suspend (GatewayFile) -> FileDownload)? = null,
     openPdf: suspend (ByteArray) -> PdfOpen = rememberPdfOpener(),
 ) {
     val kind = file.kind
-    // A PDF's whole bytes once fetched for its pages, so Save and Share don't fetch them again.
+    // Save and Share use the original bytes of a whole-file preview.
+    val whole = kind == GatewayFileKind.Pdf || htmlPreview != null
     var fetched by remember(file) { mutableStateOf<ByteArray?>(null) }
     val result by produceState(preset ?: if (kind.previewable) FileLoad.Loading else null, file, preset) {
         if (preset != null || !kind.previewable) return@produceState
-        if (kind != GatewayFileKind.Pdf) {
+        if (!whole) {
             value = load(file)
             return@produceState
         }
-        val got = download(file)
+        val got = (htmlPreview ?: download)(file)
         if (got is FileDownload.Failed) {
             value = FileLoad.Failed(got.problem)
             return@produceState
         }
         fetched = (got as FileDownload.Ready).bytes
+        if (htmlPreview != null) {
+            value = withContext(Dispatchers.Default) { attachmentHtml(got.bytes) }
+            return@produceState
+        }
         // Platform openers own cancellation cleanup; an opened document closes with this page.
         when (val opened = openPdf(got.bytes)) {
             is PdfOpen.Failed -> value = FileLoad.Failed(opened.problem)
@@ -365,11 +373,12 @@ internal fun FileViewerPage(
         }
     }
     val pdf = result as? FileLoad.Pdf
-    // Save and Share wait for the PDF the preview is already fetching, rather than fetch it a second time.
-    val fetching = kind == GatewayFileKind.Pdf && result == FileLoad.Loading
+    val fetching = whole && result == FileLoad.Loading
     val ready = (result as? FileLoad.Ready)?.text?.takeUnless { it.binary }
     var wrap by remember(file) { mutableStateOf(false) }
-    var raw by remember(file) { mutableStateOf(false) }
+    var raw by if (htmlPreview != null) rememberSaveable(file) { mutableStateOf(false) } else remember(file) { mutableStateOf(false) }
+    var htmlFailure by remember(file) { mutableStateOf<String?>(null) }
+    val html = htmlPreview != null && htmlFailure == null && ready?.truncated == false
     val actions = rememberMediaActions()
     val scope = rememberCoroutineScope()
     var busy by remember(file) { mutableStateOf(false) }
@@ -393,11 +402,13 @@ internal fun FileViewerPage(
         }
     }
 
+    fun save() = withBytes { notice = Notice(actions.save(it, file.name)) }
+
     fun share() = withBytes { bytes ->
         notice = actions.shareFailure(bytes, file.name)?.let { Notice(it, error = true) }
     }
 
-    val textual = ready != null && kind != GatewayFileKind.Markdown && kind != GatewayFileKind.Table || ready != null && raw
+    val textual = ready != null && (raw || !html && kind != GatewayFileKind.Markdown && kind != GatewayFileKind.Table)
 
     Column(Modifier.fillMaxSize().background(Theme[colors][background]).windowInsetsPadding(WindowInsets.safeDrawing)) {
         Row(
@@ -433,9 +444,7 @@ internal fun FileViewerPage(
             if (busy || fetching) {
                 Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) { Spinner(Modifier.size(18.dp)) }
             } else {
-                IconButton(Lucide.Download, contentDescription = stringResource(Res.string.chat_save_named, file.name), onClick = {
-                    withBytes { notice = Notice(actions.save(it, file.name)) }
-                })
+                IconButton(Lucide.Download, contentDescription = stringResource(Res.string.chat_save_named, file.name), onClick = ::save)
                 IconButton(shareIcon, contentDescription = shareNamed(file.name), onClick = ::share)
             }
         }
@@ -448,7 +457,7 @@ internal fun FileViewerPage(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 // The switch takes the room the buttons leave: it fills its width and would push them off screen.
-                if (kind == GatewayFileKind.Markdown || kind == GatewayFileKind.Table || kind == GatewayFileKind.Json) {
+                if (html || kind == GatewayFileKind.Markdown || kind == GatewayFileKind.Table || kind == GatewayFileKind.Json) {
                     val source = stringResource(Res.string.chat_file_source)
                     val shown = stringResource(if (kind == GatewayFileKind.Json) Res.string.chat_file_formatted else Res.string.chat_file_preview)
                     SegmentedControl(
@@ -497,6 +506,7 @@ internal fun FileViewerPage(
             }
         }
 
+        htmlFailure?.let { NoticeLine(Notice(it, error = true)) }
         notice?.let { NoticeLine(it) }
         if (ready?.truncated == true) {
             val shownBytes = remember(ready) { ready.text.encodeToByteArray().size.toLong() }
@@ -513,14 +523,19 @@ internal fun FileViewerPage(
                     state == FileLoad.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Spinner() }
                     state is FileLoad.Pdf -> PdfDocumentView(state.pages, Modifier.fillMaxSize())
                     // A PDF that came but won't open (a password, damage) can still go to an app that reads it.
-                    state is FileLoad.Failed -> Unavailable(
-                        file,
-                        kind,
-                        fileProblemText(state.problem),
-                        onSave = { withBytes { notice = Notice(actions.save(it, file.name)) } },
-                        onShare = (::share).takeIf { fetched != null },
-                    )
-                    ready == null -> Unavailable(file, kind, null, onSave = { withBytes { notice = Notice(actions.save(it, file.name)) } }, onShare = ::share)
+                    state is FileLoad.Failed -> {
+                        val overLimit = htmlPreview != null && state.problem == FileProblem.TooLargeToPreview
+                        Unavailable(
+                            file,
+                            kind,
+                            if (overLimit) stringResource(Res.string.chat_html_limit) else fileProblemText(state.problem),
+                            onSave = ::save,
+                            onShare = (::share).takeIf { fetched != null || overLimit },
+                        )
+                    }
+                    ready == null -> Unavailable(file, kind, null, onSave = ::save, onShare = ::share)
+                    html && !raw -> WidgetWebView(ready.text, widgetTheme(), file.name, Modifier.fillMaxSize(),
+                        onReport = {}, onFailure = { htmlFailure = it })
                     else -> {
                         val shown = rememberLinkedPictures(file, pictures, download, onOpenPicture)
                         val onLink by rememberUpdatedState(onOpenFile)
