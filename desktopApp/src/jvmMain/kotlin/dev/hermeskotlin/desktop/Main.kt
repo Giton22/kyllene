@@ -73,9 +73,11 @@ import dev.hermeskotlin.core.storage.appDataDir
 import dev.hermeskotlin.ui.update.LocalManagedUpdateOffer
 import dev.hermeskotlin.ui.update.ManagedUpdateOffer
 import dev.hermeskotlin.ui.update.ManagedUpdateState
+import dev.hermeskotlin.core.storage.canUseLocalDesktopKey
 import dev.hermeskotlin.core.storage.desktopStorageFolder
 import dev.hermeskotlin.core.storage.prepareDesktopStorage
 import dev.hermeskotlin.core.storage.startDesktopStorageFresh
+import dev.hermeskotlin.core.storage.useLocalDesktopKey
 import dev.hermeskotlin.desktop.web.Jcef
 import dev.hermeskotlin.ui.App
 import dev.hermeskotlin.ui.DesktopBack
@@ -158,6 +160,8 @@ fun main(args: Array<String>) {
                 prepare = { prepareDesktopStorage(this.koin.get()) },
                 startFresh = { startDesktopStorageFresh(this.koin.get()) },
                 folder = desktopStorageFolder(this.koin.get()),
+                canSkipKeyring = { canUseLocalDesktopKey(this.koin.get()) },
+                skipKeyring = { useLocalDesktopKey(this.koin.get()) },
             )) exitProcess(1) // Quit: the app didn't start, which a launcher or script can tell from the status.
     }.koin
     val settingsStore = koin.get<SettingsStore>()

@@ -25,9 +25,11 @@
     <string name="storage_title">Armazenamento do Kyllene</string>
     <string name="storage_folder">Pasta de configurações:</string>
     <string name="storage_retry">Repetir</string>
+    <string name="storage_without_keyring">Sem chaveiro</string>
     <string name="storage_start_fresh">Do zero</string>
     <string name="storage_quit">Sair</string>
     <string name="storage_with_start_fresh">%1$s “Do zero” guarda esse arquivo com outro nome e abre o Kyllene sem login.</string>
+    <string name="storage_with_without_keyring">%1$s Você também pode continuar sem chaveiro. Seus logins ficam então protegidos apenas pelas permissões de arquivo.</string>
     <string name="storage_unavailable">O Kyllene não conseguiu obter sua chave de armazenamento. Desbloqueie o chaveiro do seu desktop, confira se o portal Secret dele está disponível e tente de novo.</string>
     <string name="storage_cancelled">O desbloqueio do armazenamento foi cancelado. Tente de novo para desbloqueá-lo; os dados existentes foram preservados.</string>
     <string name="storage_corrupt">O Kyllene não conseguiu abrir suas configurações criptografadas. Restaure um backup em bom estado ou use a identidade original do aplicativo. Os dados existentes foram preservados.</string>

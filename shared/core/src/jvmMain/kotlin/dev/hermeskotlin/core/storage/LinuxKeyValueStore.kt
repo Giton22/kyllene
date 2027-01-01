@@ -8,6 +8,7 @@ import java.nio.file.Path
 import java.nio.file.NoSuchFileException
 import java.nio.file.attribute.BasicFileAttributes
 import java.security.MessageDigest
+import java.security.SecureRandom
 import javax.crypto.SecretKey
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -70,6 +71,14 @@ suspend fun startDesktopStorageFresh(store: KeyValueStore) {
     if (store is LinuxKeyValueStore) store.setAsideUnreadable()
 }
 
+/** Whether [useLocalDesktopKey] can open storage that the keyring couldn't: only before anything was encrypted. */
+fun canUseLocalDesktopKey(store: KeyValueStore): Boolean = (store as? LinuxKeyValueStore)?.canUseLocalKey() == true
+
+/** The user's choice to run without a keyring; see [LinuxKeyValueStore.useLocalKey]. */
+suspend fun useLocalDesktopKey(store: KeyValueStore) {
+    if (store is LinuxKeyValueStore) store.useLocalKey()
+}
+
 /** The folder the user may need to look in when storage can't open, or null when there's nothing to resolve by hand. */
 fun desktopStorageFolder(store: KeyValueStore): String? = (store as? LinuxKeyValueStore)?.folder
 
@@ -86,6 +95,8 @@ internal class LinuxKeyValueStore(
         val digest: ByteArray?, val legacyDigest: ByteArray?)
     private val mutex = Mutex()
     private val legacyDisk = AtomicSettingsFile(legacy)
+    private val localKey = File(file.absoluteFile.parentFile, "settings.key")
+    private val localKeyDisk = AtomicSettingsFile(localKey)
     private var state: Snapshot? = null
     private var ready = false
     private var blocked: SecureStorageException? = null
@@ -100,16 +111,41 @@ internal class LinuxKeyValueStore(
         Unit
     }
 
+    fun canUseLocalKey(): Boolean = !appId.isNullOrBlank() &&
+        Files.notExists(file.toPath(), LinkOption.NOFOLLOW_LINKS) &&
+        Files.notExists(localKey.toPath(), LinkOption.NOFOLLOW_LINKS)
+
+    /**
+     * For a desktop with no keyring: writes a random key beside the settings, readable only by this user, which every
+     * later start uses instead of asking the Secret portal. Only on the user's say, since it protects the settings by
+     * file permissions alone. Does nothing once settings are encrypted, as a new key couldn't open them.
+     */
+    suspend fun useLocalKey() = mutex.withLock {
+        withContext(Dispatchers.IO) {
+            if (!canUseLocalKey()) return@withContext
+            val key = ByteArray(32).also { SecureRandom().nextBytes(it) }
+            try {
+                localKeyDisk.commit(key, null) { saved ->
+                    if (!MessageDigest.isEqual(saved, key)) throw SecureStorageException(SecureStorageException.Reason.Write)
+                }
+            } finally { key.fill(0) }
+        }
+    }
+
     /**
      * For encrypted settings that won't open with this key (the keyring was reset, or a different one answered):
      * renames the file aside, never deletes it, so a later key or a backup can still open it, and the next [prepare]
-     * starts empty. Sign-ins are lost; everything in the file can be set up again.
+     * starts empty. Sign-ins are lost; everything in the file can be set up again. A local key goes aside with it,
+     * under the same suffix.
      */
     suspend fun setAsideUnreadable() = mutex.withLock {
         withContext(Dispatchers.IO) {
-            if (Files.exists(file.toPath(), LinkOption.NOFOLLOW_LINKS)) {
-                val aside = File(file.absoluteFile.parentFile, file.name + ".unreadable-" + System.currentTimeMillis())
-                try { Files.move(file.toPath(), aside.toPath(), java.nio.file.StandardCopyOption.ATOMIC_MOVE) }
+            val suffix = ".unreadable-" + System.currentTimeMillis()
+            // The settings first: stopped in between, a key without settings still opens, but not the other way round.
+            for (source in listOf(file, localKey)) {
+                if (!Files.exists(source.toPath(), LinkOption.NOFOLLOW_LINKS)) continue
+                val aside = File(file.absoluteFile.parentFile, source.name + suffix)
+                try { Files.move(source.toPath(), aside.toPath(), java.nio.file.StandardCopyOption.ATOMIC_MOVE) }
                 catch (_: IOException) { throw SecureStorageException(SecureStorageException.Reason.Write) }
                 disk.syncDirectory()
             }
@@ -179,6 +215,13 @@ internal class LinuxKeyValueStore(
 
     private suspend fun key(token: String?): KeyMaterial {
         val identity = appId ?: throw SecureStorageException(SecureStorageException.Reason.Unsupported)
+        val local = withContext(Dispatchers.IO) { localKeyDisk.read() }
+        if (local != null) {
+            return try {
+                if (local.size != 32) throw SecureStorageException(SecureStorageException.Reason.Corrupt)
+                KeyMaterial(SettingsEnvelope.derive(local, identity), null)
+            } finally { local.fill(0) }
+        }
         val secret = try { retrieve(token) }
             catch (_: TimeoutCancellationException) {
                 currentCoroutineContext().ensureActive()

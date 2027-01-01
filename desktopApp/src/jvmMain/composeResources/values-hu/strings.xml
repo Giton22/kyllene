@@ -25,9 +25,11 @@
     <string name="storage_title">Kyllene tárhely</string>
     <string name="storage_folder">Beállítások mappája:</string>
     <string name="storage_retry">Újra</string>
+    <string name="storage_without_keyring">Nélküle</string>
     <string name="storage_start_fresh">Újrakezdés</string>
     <string name="storage_quit">Kilépés</string>
     <string name="storage_with_start_fresh">%1$s Az „Újrakezdés” más néven megőrzi a fájlt, és kijelentkezve nyitja meg a Kyllene-t.</string>
+    <string name="storage_with_without_keyring">%1$s Kulcstartó nélkül is folytathatod. A bejelentkezéseidet ekkor csak a fájlengedélyek védik.</string>
     <string name="storage_unavailable">A Kyllene nem tudta lekérni a tárolókulcsát. Oldd fel az asztali kulcstartódat, ellenőrizd, hogy elérhető-e a Secret portálja, majd próbáld újra.</string>
     <string name="storage_cancelled">A tárhely feloldása megszakadt. Próbáld újra a feloldáshoz; a meglévő adatok megmaradtak.</string>
     <string name="storage_corrupt">A Kyllene nem tudta megnyitni a titkosított beállításait. Állíts vissza egy ép biztonsági mentést, vagy használd az eredeti alkalmazásazonosítót. A meglévő adatok megmaradtak.</string>

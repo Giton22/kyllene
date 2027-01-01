@@ -19,6 +19,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
+import kotlin.test.assertTrue
 
 class LinuxKeyValueStoreTest {
     @Test fun migratesRealLegacyValuesAndPreservesTheOfflineCacheKey() = fixture { file ->
@@ -231,6 +232,50 @@ class LinuxKeyValueStoreTest {
         val tampered = file.readBytes()
         assertFailsWith<IOException> { store(file).get("session") }
         assertContentEquals(tampered, file.readBytes())
+    }
+
+    @Test fun withoutAKeyringTheUsersChoiceOpensStorageAndLaterStartsNeverAskThePortal() = fixture { file ->
+        FileKeyValueStore(legacy(file)).put("session", "synthetic-cookie")
+        val key = File(file.parentFile, "settings.key")
+        val first = noKeyring(file)
+        assertFailsWith<SecureStorageException> { first.prepare() }
+        assertFalse(key.exists())
+        assertTrue(first.canUseLocalKey())
+        first.useLocalKey()
+        assertEquals("synthetic-cookie", first.get("session"))
+        assertEquals("rw-------", PosixFilePermissions.toString(Files.getPosixFilePermissions(key.toPath())))
+        assertFalse(file.readText().contains("synthetic-cookie"))
+        // A keyring that turns up later has a different key, so it mustn't be asked.
+        assertEquals("synthetic-cookie",
+            LinuxKeyValueStore(file, "io.example.StorageFixture") { error("The portal must not be asked") }.get("session"))
+    }
+
+    @Test fun settingsSealedByAKeyringAreNeverOfferedALocalKey() = fixture { file ->
+        store(file).put("session", "synthetic-cookie")
+        val locked = noKeyring(file)
+        assertFalse(locked.canUseLocalKey())
+        locked.useLocalKey()
+        assertFalse(File(file.parentFile, "settings.key").exists())
+        assertEquals("synthetic-cookie", store(file).get("session"))
+    }
+
+    @Test fun aDamagedLocalKeyIsSetAsideWithItsSettings() = fixture { file ->
+        noKeyring(file).apply { useLocalKey(); put("session", "synthetic-cookie") }
+        File(file.parentFile, "settings.key").writeBytes(ByteArray(5))
+        val damaged = noKeyring(file)
+        assertEquals(SecureStorageException.Reason.Corrupt,
+            assertFailsWith<SecureStorageException> { damaged.prepare() }.reason)
+        damaged.setAsideUnreadable()
+        assertTrue(damaged.canUseLocalKey())
+        damaged.useLocalKey()
+        assertEquals(null, damaged.get("session"))
+        val names = file.parentFile.list().orEmpty()
+        assertTrue(names.any { it.startsWith("settings.secure.unreadable-") })
+        assertTrue(names.any { it.startsWith("settings.key.unreadable-") })
+    }
+
+    private fun noKeyring(file: File) = LinuxKeyValueStore(file, "io.example.StorageFixture") {
+        throw SecretPortalFailure(SecretPortalFailure.Reason.Unavailable)
     }
 
     private fun legacy(file: File) = File(file.parentFile, "settings.json")

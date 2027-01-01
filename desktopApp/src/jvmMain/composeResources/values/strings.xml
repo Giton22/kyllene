@@ -33,9 +33,11 @@
     <string name="storage_title">Kyllene storage</string>
     <string name="storage_folder">Settings folder:</string>
     <string name="storage_retry">Retry</string>
+    <string name="storage_without_keyring">No keyring</string>
     <string name="storage_start_fresh">Start fresh</string>
     <string name="storage_quit">Quit</string>
     <string name="storage_with_start_fresh">%1$s Start fresh keeps that file under another name and opens Kyllene signed out.</string>
+    <string name="storage_with_without_keyring">%1$s You can also continue without a keyring. Your sign-ins are then protected only by file permissions.</string>
     <string name="storage_unavailable">Kyllene couldn’t retrieve its storage key. Unlock your desktop keyring and check that its Secret portal is available, then retry.</string>
     <string name="storage_cancelled">Storage unlock was cancelled. Retry to unlock it; existing data has been preserved.</string>
     <string name="storage_corrupt">Kyllene couldn’t open its encrypted settings. Restore a known-good backup or use the original application identity. Existing data has been preserved.</string>

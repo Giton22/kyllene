@@ -25,9 +25,11 @@
     <string name="storage_title">Almacenamiento de Kyllene</string>
     <string name="storage_folder">Carpeta de ajustes:</string>
     <string name="storage_retry">Reintentar</string>
+    <string name="storage_without_keyring">Sin llavero</string>
     <string name="storage_start_fresh">Desde cero</string>
     <string name="storage_quit">Salir</string>
     <string name="storage_with_start_fresh">%1$s «Desde cero» guarda ese archivo con otro nombre y abre Kyllene sin sesión iniciada.</string>
+    <string name="storage_with_without_keyring">%1$s También puedes continuar sin llavero. Tus inicios de sesión quedan entonces protegidos solo por los permisos de archivo.</string>
     <string name="storage_unavailable">Kyllene no pudo obtener su clave de almacenamiento. Desbloquea el llavero de tu escritorio, comprueba que su portal Secret esté disponible y vuelve a intentarlo.</string>
     <string name="storage_cancelled">Se canceló el desbloqueo del almacenamiento. Reintenta para desbloquearlo; los datos existentes se han conservado.</string>
     <string name="storage_corrupt">Kyllene no pudo abrir sus ajustes cifrados. Restaura una copia de seguridad que funcione o usa la identidad original de la aplicación. Los datos existentes se han conservado.</string>
