@@ -700,4 +700,9 @@
     <string name="chat_reply_thread_link_unconfirmed">Não foi possível confirmar o vínculo com o tópico. Confira a resposta no chat do bot.</string>
     <string name="chat_threads_empty">Ainda não há tópicos. Responda a uma mensagem para iniciar um.</string>
     <string name="chat_threads_older">Carregar tópicos anteriores</string>
+    <string name="plugin_recipient">Enviar opinião para %1$s</string>
+    <string name="plugin_sending">Enviando…</string>
+    <string name="plugin_sent">Opinião enviada</string>
+    <string name="plugin_unknown">Entrega não confirmada. Confira no plugin antes de tentar novamente.</string>
+    <string name="plugin_expired">Este formulário expirou.</string>
 </resources>

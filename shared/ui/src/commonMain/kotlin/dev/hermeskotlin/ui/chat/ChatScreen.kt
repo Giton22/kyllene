@@ -41,7 +41,9 @@ import dev.hermeskotlin.ui.frostedPanel
 import dev.hermeskotlin.ui.stepChat
 import dev.hermeskotlin.core.chat.SendOutcome
 import dev.hermeskotlin.core.chat.ChatSession
+import dev.hermeskotlin.core.chat.PluginAction
 import dev.hermeskotlin.core.chat.PluginResult
+import dev.hermeskotlin.designsystem.components.TextField
 import dev.hermeskotlin.core.chat.PluginResultRef
 import dev.hermeskotlin.core.phone.AgentScreens
 import dev.hermeskotlin.core.phone.desktopAgentScreenChat
@@ -767,7 +769,11 @@ fun ChatScreen(
         val lifecycle = LocalLifecycleOwner.current.lifecycle
         key(cardChat, target.nonce, link.client, state.attachment, state.storedSessionId, lifecycle) {
             val scope = rememberCoroutineScope()
-            remember { ResultSession(cardChat, scope, lifecycle, dismissed) }
+            remember {
+                ResultSession(cardChat, scope, lifecycle, dismissed) {
+                    viewModel.gatewayScreenOwner.value === cardChat && viewModel.chatOwnerVersion.value == cardChat.ownerVersion
+                }
+            }
         }
     } else null
     val onCardAnswer = remember(viewModel, cardChat) {
@@ -3917,13 +3923,71 @@ private fun PluginResultView(session: ResultSession, tool: ToolActivity, ref: Pl
             Text(snapshot.owner, style = Theme[typography][caption], color = Theme[colors][textTertiary], modifier = Modifier.weight(1f))
             IconButton(Lucide.X, contentDescription = stringResource(Res.string.chat_dismiss), onClick = { session.dismissed.add(ref) })
         }
-        // Literal text cannot open a widget or ask the gateway for a file.
-        if (snapshot.text.isNotBlank()) Text(snapshot.text, style = Theme[typography][bodySmall])
+        if (snapshot.text.isNotBlank()) PluginResultText(snapshot)
+        snapshot.action?.let { action ->
+            PluginFeedback(snapshot.owner, action) {
+                session.active() && ref !in session.dismissed && entry.snapshot === snapshot && entry.rows.singleOrNull() === row
+            }
+        }
         if (snapshot.media.isNotEmpty()) ReplyMediaList(
             snapshot.media,
             imageState = entry.gallery,
             mediaScope = "${ref.tool}:${ref.id}:${snapshot.revision}",
         )
+    }
+}
+
+@Composable
+internal fun PluginFeedback(owner: String, action: PluginAction, current: () -> Boolean) = key(action) {
+    val scope = rememberCoroutineScope()
+    var selected by remember { mutableStateOf("") }
+    val input = remember { TextFieldState() }
+    var status by remember { mutableStateOf<StringResource?>(null) }
+    LaunchedEffect(action) {
+        while (!action.expired) delay(1000)
+        if (status == null) status = Res.string.plugin_expired
+    }
+    val message = status
+    if (message != null) {
+        Text(stringResource(message), style = Theme[typography][bodySmall])
+    } else {
+        Text(action.choice, style = Theme[typography][bodySmall])
+        action.options.forEach { option ->
+            Button(
+                option, onClick = { selected = option },
+                variant = if (selected == option) ButtonVariant.Primary else ButtonVariant.Outline,
+                modifier = Modifier.fillMaxWidth().semantics { this.selected = selected == option },
+            )
+        }
+        val value = input.text.toString()
+        TextField(state = input, label = action.field, supportingText = "${value.length}/120")
+        Text(stringResource(Res.string.plugin_recipient, owner), style = Theme[typography][bodySmall])
+        Button(
+            stringResource(Res.string.chat_send),
+            enabled = action.valid(selected, value),
+            onClick = {
+                if (status == null && current()) {
+                    status = Res.string.plugin_sending
+                    scope.launch {
+                        status = if (action.submit(selected, value, current)) Res.string.plugin_sent else Res.string.plugin_unknown
+                    }
+                }
+            },
+        )
+    }
+}
+
+// Literal text cannot open a widget or ask the gateway for a file.
+@Composable
+internal fun PluginResultText(snapshot: PluginResult) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(snapshot.text, style = Theme[typography][bodySmall])
+        snapshot.facts.forEach { fact ->
+            Column(Modifier.semantics(mergeDescendants = true) {}) {
+                Text(fact.label, style = Theme[typography][caption], color = Theme[colors][textTertiary])
+                Text(fact.value, style = Theme[typography][bodySmall])
+            }
+        }
     }
 }
 
@@ -5620,7 +5684,10 @@ private class ResultSession(
     private val scope: CoroutineScope,
     private val lifecycle: Lifecycle,
     val dismissed: MutableSet<PluginResultRef>,
+    val ownsChat: () -> Boolean,
 ) {
+    fun active() = lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) && ownsChat()
+
     inner class Entry(tool: ToolActivity) {
         val rows = mutableStateListOf<Any>()
         val gallery = ReplyImageGalleryState()

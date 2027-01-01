@@ -700,4 +700,9 @@
     <string name="chat_reply_thread_link_unconfirmed">No se pudo confirmar el enlace del hilo. Busca la respuesta en el chat del bot.</string>
     <string name="chat_threads_empty">Aún no hay hilos. Responde a un mensaje para iniciar uno.</string>
     <string name="chat_threads_older">Cargar hilos anteriores</string>
+    <string name="plugin_recipient">Enviar comentarios a %1$s</string>
+    <string name="plugin_sending">Enviando…</string>
+    <string name="plugin_sent">Comentarios enviados</string>
+    <string name="plugin_unknown">Entrega sin confirmar. Consulta el complemento antes de volver a intentarlo.</string>
+    <string name="plugin_expired">Este formulario ha caducado.</string>
 </resources>

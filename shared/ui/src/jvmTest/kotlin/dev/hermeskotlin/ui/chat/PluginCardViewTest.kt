@@ -13,12 +13,33 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.unit.dp
 import com.composeunstyled.theme.ColorScheme
+import dev.hermeskotlin.core.chat.PluginFact
+import dev.hermeskotlin.core.chat.PluginResult
 import dev.hermeskotlin.core.chat.TranscriptEvent
 import dev.hermeskotlin.designsystem.HermesTheme
 import kotlin.test.Test
 
 @OptIn(ExperimentalTestApi::class)
 class PluginCardViewTest {
+    @Test
+    fun resultGroupsEachLabelWithItsValueAndCanReturnToText() {
+        for (scheme in listOf(ColorScheme.Light, ColorScheme.Dark)) runComposeUiTest {
+            var snapshot by mutableStateOf(
+                PluginResult("digest", 1, "Two items", emptyList(), false, listOf(PluginFact("New items", "2")))
+            )
+            setContent {
+                HermesTheme(scheme) {
+                    Box(Modifier.size(360.dp, 500.dp)) { PluginResultText(snapshot) }
+                }
+            }
+            onNodeWithText("New items").assertIsDisplayed()
+            onNodeWithText("2").assertIsDisplayed()
+            runOnUiThread { snapshot = snapshot.copy(revision = 2, text = "Done", facts = emptyList()) }
+            onNodeWithText("New items").assertDoesNotExist()
+            onNodeWithText("Done").assertIsDisplayed()
+        }
+    }
+
 
     @Test
     fun pluginCardRendersOpenByDefaultAndTogglesInBothThemesAt360dp() {

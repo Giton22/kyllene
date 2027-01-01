@@ -700,4 +700,9 @@
     <string name="chat_reply_thread_link_unconfirmed">Die Thread-Verknüpfung konnte nicht bestätigt werden. Die Antwort findest du im Bot-Chat.</string>
     <string name="chat_threads_empty">Noch keine Threads. Antworte auf eine Nachricht, um einen zu starten.</string>
     <string name="chat_threads_older">Ältere Threads laden</string>
+    <string name="plugin_recipient">Feedback an %1$s senden</string>
+    <string name="plugin_sending">Wird gesendet…</string>
+    <string name="plugin_sent">Feedback gesendet</string>
+    <string name="plugin_unknown">Zustellung unbestätigt. Vor erneutem Senden im Plugin prüfen.</string>
+    <string name="plugin_expired">Dieses Formular ist abgelaufen.</string>
 </resources>

@@ -123,9 +123,7 @@ private fun ChatState.fold(event: GatewayEvent, payload: JsonObject?, now: Doubl
                         ),
                         delegationIds = if (it.name != DELEGATE_TOOL) it.delegationIds else delegationIds(payload?.get("result") ?: payload?.get("result_text")),
                         generatedImage = if (it.name != IMAGE_GENERATE_TOOL) null else GeneratedImage.from(payload?.get("result")),
-                        pluginResult = pluginResultId(payload?.get("result") ?: payload?.get("result_text"))?.let { id ->
-                            PluginResultRef(it.name, id)
-                        },
+                        pluginResult = pluginResultRef(it.name, payload?.get("result") ?: payload?.get("result_text")),
                         agentScreen = it.agentScreen ?: AgentScreen.from(it.name, payload?.get("args")),
                     )
                 })
@@ -872,8 +870,14 @@ fun historyToMessages(rows: List<SessionMessage>, liveSessionId: String? = null,
                 val runningTurn = turnStartedAt != null && row.timestamp != null && row.timestamp >= turnStartedAt
                 val earlier = !row.active || row.compacted ||
                     (liveSessionId != null && row.sessionId != null && row.sessionId != liveSessionId)
-                val tools = row.storedToolCalls.mapIndexed { i, call ->
-                    val resultRow = call.id?.let(results::get)
+                // IDs can repeat across rounds. Only this assistant's following tool rows
+                // can establish a plugin reference, even when just one card is visible.
+                val calls = row.storedToolCalls
+                val localResults = rows.subList(index + 1, rows.size).asSequence()
+                    .takeWhile { it.role == "tool" }.groupBy { it.toolCallId }
+                val tools = calls.mapIndexed { i, call ->
+                    val local = call.id?.let { localResults[it]?.singleOrNull() }
+                    val resultRow = local ?: call.id?.let(results::get)
                     val result = resultRow?.content
                     ToolActivity(
                         id = call.id ?: "$key-$i",
@@ -886,7 +890,10 @@ fun historyToMessages(rows: List<SessionMessage>, liveSessionId: String? = null,
                         tasks = if (call.name == DELEGATE_TOOL) delegatedTasks(call.arguments, result) else emptyList(),
                         delegationIds = if (call.name == DELEGATE_TOOL) delegationIds(result) else emptyList(),
                         generatedImage = if (storedToolName(call.name, call.arguments) == IMAGE_GENERATE_TOOL) GeneratedImage.from(result) else null,
-                        pluginResult = pluginResultId(result)?.let { PluginResultRef(storedToolName(call.name, call.arguments), it) },
+                        pluginResult = if (local != null && local.active && !local.compacted &&
+                            (local.sessionId == null || local.sessionId == (row.sessionId ?: liveSessionId)) &&
+                            !call.id.isNullOrBlank() && calls.count { it.id == call.id } == 1
+                        ) pluginResultRef(storedToolName(call.name, call.arguments), result) else null,
                         agentScreen = AgentScreen.from(call.name, call.arguments),
                         earlier = earlier,
                     )

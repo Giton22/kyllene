@@ -5,6 +5,8 @@ import dev.hermeskotlin.core.media.GatewayFileKind
 import dev.hermeskotlin.core.rpc.JsonRpcClient
 import dev.hermeskotlin.core.rpc.RpcException
 import dev.hermeskotlin.core.rpc.RpcTimeoutException
+import kotlin.time.Clock
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.delay
@@ -27,15 +29,25 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlin.io.encoding.Base64
 
-data class PluginResultRef(val tool: String, val id: String)
+data class PluginResultRef(val tool: String, val id: String, val producer: String? = null)
 
-data class PluginResult(val owner: String, val revision: Long, val text: String, val media: List<ReplyMedia>, val final: Boolean)
+data class PluginFact(val label: String, val value: String)
+
+data class PluginResult(
+    val owner: String,
+    val revision: Long,
+    val text: String,
+    val media: List<ReplyMedia>,
+    val final: Boolean,
+    val facts: List<PluginFact> = emptyList(),
+    val action: PluginAction? = null,
+)
 
 private val handle = Regex("[A-Za-z0-9_-]{1,64}")
 private val pluginName = Regex("[a-z0-9_-]{1,64}")
 private val filename = Regex("[A-Za-z0-9][A-Za-z0-9_.-]{0,119}")
 
-internal fun pluginResultId(result: JsonElement?): String? {
+internal fun pluginResultRef(tool: String, result: JsonElement?): PluginResultRef? {
     val obj = when (result) {
         is JsonObject -> result
         is JsonPrimitive -> {
@@ -44,8 +56,11 @@ internal fun pluginResultId(result: JsonElement?): String? {
             runCatching { Json.parseToJsonElement(text) }.getOrNull() as? JsonObject
         }
         else -> null
-    }
-    return obj.string("kyllene_result_v1")?.takeIf(handle::matches)
+    } ?: return null
+    val id = obj.string("kyllene_result_v1")?.takeIf(handle::matches) ?: return null
+    val producer = if ("kyllene_owner_v1" !in obj) null
+        else obj.string("kyllene_owner_v1")?.takeIf(pluginName::matches) ?: return null
+    return PluginResultRef(tool, id, producer)
 }
 
 // Only inline bytes. A file name is a display/save name, never a path to fetch or a widget.
@@ -66,7 +81,73 @@ internal fun JsonObject.snapshot(owner: String, id: String): PluginResult? {
     }.distinctBy { it.source }
     val final = this["final"] == JsonPrimitive(true)
     if (!final && text.isBlank() && media.isEmpty()) return null
-    return PluginResult(owner, revision, text, media, final)
+    val facts = if (text.isBlank()) emptyList() else (get("view") as? JsonObject)?.facts().orEmpty()
+    return PluginResult(owner, revision, text, media, final, facts)
+}
+
+// Reject the whole optional view so a partial table cannot misrepresent a result.
+private fun JsonObject.facts(): List<PluginFact>? {
+    if (size != 3 || get("v") != JsonPrimitive(1) || string("kind") != "facts") return null
+    val rows = get("rows") as? JsonArray ?: return null
+    if (rows.size !in 1..8) return null
+    return rows.map {
+        val row = it as? JsonObject ?: return null
+        if (row.size != 2) return null
+        val label = row.string("label") ?: return null
+        val value = row.string("value") ?: return null
+        if (label.length > 48 || value.length > 128 || label.isBlank() || value.isBlank()) return null
+        PluginFact(label, value)
+    }
+}
+
+/** A one-use feedback form from an authenticated result. Only the observer can supply its destination. */
+class PluginAction internal constructor(
+    val choice: String,
+    val options: List<String>,
+    val field: String,
+    val expires: Long,
+    private val send: suspend (String, String, () -> Boolean) -> Boolean,
+) {
+    private val claimed = MutableStateFlow(false)
+    val expired get() = Clock.System.now().epochSeconds >= expires
+
+    fun valid(option: String, value: String) =
+        option in options && value.length <= 120 && value.isNotBlank() && value.none { it.isISOControl() }
+
+    suspend fun submit(option: String, value: String, current: () -> Boolean): Boolean {
+        if (!current() || expired || !valid(option, value) || !claimed.compareAndSet(false, true)) return false
+        return try {
+            send(option, value) { current() && !expired }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // Delivery may have succeeded. Never replay an uncertain write.
+            false
+        }
+    }
+}
+
+private fun String.label() = length <= 48 && isNotBlank() && none {
+    it.isISOControl() || it.category == CharCategory.FORMAT || it == '\u2028' || it == '\u2029'
+}
+
+internal fun JsonObject.action(
+    send: suspend (String, String, () -> Boolean) -> Boolean,
+): PluginAction? {
+    val form = get("chat_action_v1") as? JsonObject ?: return null
+    if (form.size != 5 || form.string("id")?.matches(handle) != true) return null
+    val expires = form.long("expires") ?: return null
+    val choice = form.string("choice")?.takeIf { it.label() } ?: return null
+    val field = form.string("field")?.takeIf { it.label() } ?: return null
+    val items = form["options"] as? JsonArray ?: return null
+    if (items.size !in 2..5) return null
+    val options = items.map {
+        val item = it as? JsonPrimitive ?: return null
+        if (!item.isString || !item.content.label()) return null
+        item.content
+    }
+    if (options.distinct().size != options.size) return null
+    return PluginAction(choice, options, field, expires, send).takeUnless { it.expired }
 }
 
 private suspend fun JsonRpcClient.ownerOf(tool: String, profile: String?): String? {
@@ -100,7 +181,7 @@ internal fun ChatSession.followPluginResult(
     connection: StateFlow<ConnectionState>,
     parsing: CoroutineDispatcher,
 ): Flow<PluginResult> = channelFlow {
-    val (name, id) = tool.pluginResult ?: return@channelFlow
+    val (name, id, producer) = tool.pluginResult ?: return@channelFlow
     if (!tool.completed || tool.failed || tool.earlier || tool.risk != null) return@channelFlow
     // A new attachment gets a new screen observer, never the previous client's retained result.
     val target = resultTarget(state.value, connection.value) ?: return@channelFlow
@@ -111,12 +192,35 @@ internal fun ChatSession.followPluginResult(
         var latest: PluginResult? = null
         try {
             val owner = client.ownerOf(name, profile) ?: return@collectLatest
-            if (!current()) return@collectLatest
+            // The recorded producer can veto a lookup, never select an RPC destination.
+            if (!current() || (producer != null && producer != owner)) return@collectLatest
             val method = "plugin.$owner.chat_result.v1"
             val params = buildJsonObject {
                 put("session_id", session)
                 put("id", id)
                 profile?.let { put("profile", it) }
+            }
+            val attachment = state.value.attachment
+            fun bind(reply: JsonObject, result: PluginResult): PluginResult {
+                if (producer != owner || profile.isNullOrBlank() || result.text.isBlank() || tool.id.isBlank() || !result.final) return result
+                val form = reply["chat_action_v1"] as? JsonObject ?: return result
+                val action = reply.action { option, value, visible ->
+                    fun active() = current() && state.value.attachment === attachment && visible()
+                    if (!active() || client.ownerOf(name, profile) != owner || !active()) return@action false
+                    val fresh = client.request(method, params) as? JsonObject ?: return@action false
+                    if (fresh["chat_action_v1"] != form || fresh.snapshot(owner, id) != result || !active()) return@action false
+                    val body = buildJsonObject {
+                        params.forEach { (key, item) -> put(key, item) }
+                        put("revision", result.revision)
+                        put("action", form.getValue("id"))
+                        put("choice", option)
+                        put("value", value)
+                    }
+                    val receipt = client.request("plugin.$owner.chat_action.v1", body) as? JsonObject
+                    active() && receipt?.get("accepted") == JsonPrimitive(true) && receipt.string("id") == id &&
+                        receipt.long("revision") == result.revision && receipt["action"] == form["id"]
+                }
+                return result.copy(action = action)
             }
             // Subscribe before the first read. Events are hints only, including when replayed.
             channelFlow<Long> {
@@ -138,7 +242,7 @@ internal fun ChatSession.followPluginResult(
                     // One failed read must not silence later updates. Only a new hint initiates another read.
                     val result = try {
                         val reply = client.request(method, params) as? JsonObject
-                        withContext(parsing) { reply?.snapshot(owner, id) }
+                        withContext(parsing) { reply?.snapshot(owner, id)?.let { bind(reply, it) } }
                     } catch (_: RpcException) {
                         null
                     } catch (_: RpcTimeoutException) {

@@ -67,3 +67,98 @@ underscores, up to 120 characters. Send bytes directly. Paths, URLs and
 executable previews are unsupported. Kyllene groups images by native file
 type and offers other files, including video and audio, as downloads.
 Invalid entries are skipped.
+
+### Optional labeled values
+
+For short lists, add a `view` to the snapshot. Keep a readable summary in
+`text` and in the ordinary tool output. For example, a transit tool and a
+reading digest can use the same shape.
+
+```json
+{"id":"route_1","revision":1,"text":"North 7 min, West 12 min","view":{"v":1,"kind":"facts","rows":[{"label":"North","value":"7 min"},{"label":"West","value":"12 min"}]},"final":true}
+{"id":"digest_1","revision":2,"text":"Two new items in seven days","view":{"v":1,"kind":"facts","rows":[{"label":"New items","value":"2"},{"label":"Window","value":"7 days"}]},"final":true}
+```
+
+Use exactly these view and row keys. Include 1–8 rows in display order.
+Each label and value is a nonblank literal string of at most 48 and 128
+UTF-16 code units respectively. A missing or blank summary, unsupported
+version, extra key or invalid row discards the whole view. The usual text
+and file rules still apply. Include the view again on every revision that
+needs it, including the snapshot returned after a chat reopens.
+
+The client checks for `plugin-rpc-v1` before reading. This capability covers
+the lookup only. Older readers can ignore the view. A snapshot never asks
+for input or sends an answer.
+
+## Optional feedback on a completed result
+
+A plugin can offer one choice, a short answer and a Send button. This is
+feedback to the enabled tool owner. Never treat it as execution approval,
+a credential prompt or authorization for another operation.
+
+For interactive jobs, record the plugin's stable registered name alongside
+the job ID in the original completed tool result. Preserve both in history.
+
+```json
+{"text":"Route options available","kyllene_result_v1":"route_1","kyllene_owner_v1":"routes"}
+```
+
+Kyllene pairs a stored call only with a unique matching result in the
+immediately following group of tool rows. Call IDs may repeat in later
+rounds. The recorded name must match the single enabled owner independently
+resolved from the tool registry. A mismatch prevents lookup. An older
+result without the name supports display only. Neither the name nor a
+snapshot can select a recipient. Keep registered names stable and never
+reuse a job ID for a different offer in the same session and plugin.
+
+Register both `chat_result.v1` and `chat_action.v1` with `ctx.register_rpc`
+in the same plugin. The action is an opt-in plugin method. A gateway with
+`plugin-rpc-v1` provides transport only. Keep the read handler free of side
+effects. To offer feedback add this member to a final snapshot with text.
+
+```json
+{"chat_action_v1":{"id":"stop_1","expires":1893456000,"choice":"Choose stop","options":["North","West"],"field":"Time"}}
+```
+
+A reading digest can use the same UI with a different action.
+
+```json
+{"chat_action_v1":{"id":"reading_1","expires":1893456000,"choice":"Choose topic","options":["Art","Music"],"field":"Author"}}
+```
+
+Use a fresh action ID with the same syntax as job IDs and an integer
+Unix expiry in seconds. Include exactly the five keys shown. Supply 2–5
+distinct options. Labels and options are nonblank literal strings up to 48
+UTF-16 code units without controls, formatting characters or line separators.
+Use short localized labels. Keep instructions readable in the summary on
+clients that ignore this member. An unnamed profile, missing owner, invalid
+form or expired offer leaves no usable submit control.
+
+Only an explicit Send can call `plugin.<owner>.chat_action.v1`. Kyllene
+shows the recipient separately, checks the original connection and chat,
+resolves ownership again and rereads the offer before sending. For example:
+
+```json
+{"session_id":"chat_a","profile":"work","id":"route_1","revision":1,"action":"stop_1","choice":"North","value":"12:00"}
+```
+
+In the handler, require the host-authorized nonblank session and the
+serving profile. Look up the job in that scope. Under one transaction,
+require the current revision, unconsumed action ID, unexpired offer, exact
+choice and a nonblank answer of at most 120 UTF-16 code units without
+ISO controls (U+0000–001F and U+007F–009F). Validate before consuming
+the offer. Reject mismatches, including duplicate submissions from
+other viewers. Never route by a name in the form. Record the feedback,
+consume the offer and replace the snapshot with a higher revision without
+the consumed action before acknowledging. Preserve consumption across
+restarts or retire unavailable jobs. A successful receipt echoes the
+original job, revision and action.
+
+```json
+{"id":"route_1","revision":1,"action":"stop_1","accepted":true}
+```
+
+A missing or mismatched receipt leaves delivery unconfirmed. Check the
+producer before trying again. The client never retries automatically or
+sends feedback as chat. Reopening reads the current snapshot and can offer
+a still-open form. Drafts are local to the visible form.

@@ -61,6 +61,164 @@ import kotlin.test.assertTrue
 
 class ChatSessionTest {
     @Test
+    fun pluginResultCannotTransferAnOldOfferToANewOwner() = runTest {
+        history = """{"session_id":"stored-1","messages":[
+            {"id":1,"role":"assistant","tool_calls":[{"id":"c","function":{"name":"stops","arguments":"{}"}}]},
+            {"id":2,"role":"tool","tool_call_id":"c","content":"{\"kyllene_result_v1\":\"same\",\"kyllene_owner_v1\":\"original\"}"},
+            {"id":3,"role":"assistant","content":"Done"}]}"""
+        val method = "plugin.replacement.chat_result.v1"
+        val (connection, transport) = setup(backgroundScope, mapOf(
+            "session.resume" to """{"session_id":"stored-1","running":false}""",
+            "runtime.describe" to """{"capabilities":["plugin-rpc-v1"]}""",
+            "plugins.manage" to """{"plugins":[{"key":"replacement","name":"replacement","status":"enabled","tools":["stops"]}]}""",
+            method to """{"id":"same","revision":1,"text":"Other","final":true,
+                "chat_action_v1":{"id":"a","expires":4102444800,"choice":"Stop","options":["North","West"],"field":"Time"}}""",
+        ), AUTHORITY_READY)
+        val chat = ChatSession(url, "stored-1", null, connection, SessionsApi(client()), backgroundScope, profile = "work")
+        chat.start()
+        val tool = chat.state.first { it.historyLoaded && it.runtimeSessionId == "stored-1" }
+            .messages.filterIsInstance<ChatMessage.Assistant>().flatMap { it.tools }.single()
+        backgroundScope.launch { chat.pluginResults(tool, StandardTestDispatcher(testScheduler)).collect { error("Rebound") } }
+        testScheduler.runCurrent()
+        assertFalse(transport.sent.value.any { it.isCall(method) || it.isCall("plugin.original.chat_result.v1") })
+    }
+
+    @Test
+    fun pluginResultReusedCallIdKeepsEachRoundsJob() = runTest {
+        history = """{"session_id":"stored-1","messages":[
+            {"id":1,"role":"assistant","tool_calls":[{"id":"c","function":{"name":"stops","arguments":"{}"}}]},
+            {"id":2,"role":"tool","tool_call_id":"c","content":"{\"kyllene_result_v1\":\"first\",\"kyllene_owner_v1\":\"routes\"}"},
+            {"id":3,"role":"assistant","content":"First"},
+            {"id":4,"role":"user","content":"Again"},
+            {"id":5,"role":"assistant","tool_calls":[{"id":"c","function":{"name":"stops","arguments":"{}"}}]},
+            {"id":6,"role":"tool","tool_call_id":"c","content":"{\"kyllene_result_v1\":\"second\",\"kyllene_owner_v1\":\"routes\"}"},
+            {"id":7,"role":"assistant","content":"Second"}]}"""
+        val read = "plugin.routes.chat_result.v1"
+        val write = "plugin.routes.chat_action.v1"
+        val (connection, transport) = setup(backgroundScope, mapOf(
+            "session.resume" to """{"session_id":"stored-1","running":false}""",
+            "runtime.describe" to """{"capabilities":["plugin-rpc-v1"]}""",
+            "plugins.manage" to """{"plugins":[{"key":"routes","name":"routes","status":"enabled","tools":["stops"]}]}""",
+            read to """{"id":"first","revision":1,"text":"First","final":true,
+                "chat_action_v1":{"id":"a","expires":4102444800,"choice":"Stop","options":["North","West"],"field":"Time"}}""",
+            write to """{"id":"first","revision":1,"action":"a","accepted":true}""",
+        ), AUTHORITY_READY)
+        val chat = ChatSession(url, "stored-1", null, connection, SessionsApi(client()), backgroundScope, profile = "work")
+        chat.start()
+        val tools = chat.state.first { it.historyLoaded && it.runtimeSessionId == "stored-1" }
+            .messages.filterIsInstance<ChatMessage.Assistant>().flatMap { it.tools }
+        assertEquals(listOf("first", "second"), tools.map { it.pluginResult?.id })
+        // Observe only the older card, as when the newer one is off screen.
+        val first = chat.pluginResults(tools.first(), StandardTestDispatcher(testScheduler)).first()
+        assertTrue(assertNotNull(first.action).submit("North", "12") { true })
+        assertEquals("first", transport.sent.value.single { it.isCall(write) }.param("id"))
+        assertTrue(transport.sent.value.filter { it.isCall(read) }.all { it.param("id") == "first" })
+    }
+
+    @Test
+    fun pluginResultReopenedOffersWithSameJobKeepSeparateOwners() = runTest {
+        history = """{"session_id":"stored-1","messages":[
+            {"id":1,"role":"assistant","content":"","tool_calls":[{"id":"c1","function":{"name":"departures","arguments":"{}"}}]},
+            {"id":2,"role":"tool","tool_call_id":"c1","content":"{\"kyllene_result_v1\":\"same\",\"kyllene_owner_v1\":\"routes\"}"},
+            {"id":3,"role":"assistant","content":"Route ready"},
+            {"id":4,"role":"user","content":"Books"},
+            {"id":5,"role":"assistant","content":"","tool_calls":[{"id":"c2","function":{"name":"books","arguments":"{}"}}]},
+            {"id":6,"role":"tool","tool_call_id":"c2","content":"{\"kyllene_result_v1\":\"same\",\"kyllene_owner_v1\":\"digest\"}"},
+            {"id":7,"role":"assistant","content":"Digest ready"}]}"""
+        fun offer(action: String) = """{"id":"same","revision":1,"text":"Sample","final":true,
+            "chat_action_v1":{"id":"$action","expires":4102444800,"choice":"Choose","options":["One","Two"],"field":"Note"}}"""
+        fun receipt(action: String) = """{"id":"same","revision":1,"action":"$action","accepted":true}"""
+        val (connection, transport) = setup(backgroundScope, mapOf(
+            "session.resume" to """{"session_id":"stored-1","running":false}""",
+            "runtime.describe" to """{"capabilities":["plugin-rpc-v1"]}""",
+            "plugins.manage" to """{"plugins":[
+                {"key":"routes","name":"routes","status":"enabled","tools":["departures"]},
+                {"key":"digest","name":"digest","status":"enabled","tools":["books"]}]}""",
+            "plugin.routes.chat_result.v1" to offer("a"),
+            "plugin.digest.chat_result.v1" to offer("b"),
+            "plugin.routes.chat_action.v1" to receipt("a"),
+            "plugin.digest.chat_action.v1" to receipt("b"),
+        ), AUTHORITY_READY)
+        val chat = ChatSession(url, "stored-1", null, connection, SessionsApi(client()), backgroundScope, profile = "work")
+        chat.start()
+        val tools = chat.state.first { it.historyLoaded && it.runtimeSessionId == "stored-1" }
+            .messages.filterIsInstance<ChatMessage.Assistant>().flatMap { it.tools }
+        val snapshots = tools.map { chat.pluginResults(it, StandardTestDispatcher(testScheduler)).first() }
+        assertEquals(listOf("routes", "digest"), snapshots.map { it.owner })
+        assertFalse(transport.sent.value.any { it.isCall("plugin.digest.chat_action.v1") || it.isCall("plugin.routes.chat_action.v1") })
+        assertTrue(assertNotNull(snapshots[1].action).submit("Two", "reading") { true })
+        assertTrue(assertNotNull(snapshots[0].action).submit("One", "travel") { true })
+        val sent = transport.sent.value.filter { it.isCall("plugin.digest.chat_action.v1") || it.isCall("plugin.routes.chat_action.v1") }
+        assertEquals(2, sent.size)
+        assertTrue(sent[0].isCall("plugin.digest.chat_action.v1"))
+        assertEquals("b", sent[0].param("action"))
+        assertEquals("reading", sent[0].param("value"))
+        assertTrue(sent[1].isCall("plugin.routes.chat_action.v1"))
+        assertEquals("a", sent[1].param("action"))
+        assertEquals("travel", sent[1].param("value"))
+    }
+
+    @Test
+    fun pluginResultActionsRecheckRecipientAndNeverRetry() = runTest {
+        val (connection, transport) = setup(backgroundScope, mapOf(
+            "session.resume" to """{"session_id":"stored-1","running":false}""",
+            "runtime.describe" to """{"capabilities":["plugin-rpc-v1"]}""",
+            "plugins.manage" to """{"plugins":[{"key":"routes","name":"routes","status":"enabled","tools":["stops"]}]}""",
+            "plugin.routes.chat_result.v1" to """{"id":"same","revision":1,"text":"Route","final":true,
+                "chat_action_v1":{"id":"a","expires":4102444800,"choice":"Stop","options":["North","West"],"field":"Time"}}""",
+            "plugin.routes.chat_action.v1" to """{"id":"same","revision":1,"action":"a","accepted":true}""",
+        ), AUTHORITY_READY)
+        val chat = ChatSession(url, "stored-1", null, connection, SessionsApi(client()), backgroundScope, profile = "work")
+        chat.start()
+        chat.state.first { it.historyLoaded && it.runtimeSessionId == "stored-1" }
+        val tool = ToolActivity("c", "stops", completed = true, pluginResult = PluginResultRef("stops", "same", "routes"))
+        val legacy = tool.copy(pluginResult = PluginResultRef("stops", "same"))
+        assertNull(chat.pluginResults(legacy, StandardTestDispatcher(testScheduler)).first().action)
+        suspend fun open() = assertNotNull(chat.pluginResults(tool, StandardTestDispatcher(testScheduler)).first().action)
+        val action = open()
+        val method = "plugin.routes.chat_action.v1"
+        assertFalse(action.submit("unknown", "12") { true })
+        assertFalse(action.submit("North", "12") { false })
+        assertFalse(transport.sent.value.any { it.isCall(method) })
+        assertTrue(action.submit("North", "12") { true })
+        assertFalse(action.submit("North", "12") { true })
+        val sent = transport.sent.value.single { it.isCall(method) }
+        assertEquals("stored-1", sent.param("session_id"))
+        assertEquals("work", sent.param("profile"))
+        assertEquals("same", sent.param("id"))
+        assertEquals("North", sent.param("choice"))
+        assertEquals("12", sent.param("value"))
+        val stale = open()
+        val canned = gateway.answer
+        gateway.answer = { call -> if (call.method == "plugins.manage")
+            """{"plugins":[{"key":"other","name":"other","status":"enabled","tools":["stops"]}]}""" else canned(call) }
+        assertFalse(stale.submit("West", "15") { true })
+        assertFalse(transport.sent.value.any { it.isCall("plugin.other.chat_action.v1") })
+        assertEquals(1, transport.sent.value.count { it.isCall(method) })
+        gateway.answer = canned
+        val outdated = open()
+        gateway.answer = { call -> if (call.method == "plugin.routes.chat_result.v1")
+            """{"id":"same","revision":2,"text":"Updated","final":true}""" else canned(call) }
+        assertFalse(outdated.submit("North", "18") { true })
+        gateway.answer = canned
+        val unsupported = open()
+        gateway.answer = { call -> if (call.method == "runtime.describe") """{"capabilities":[]}""" else canned(call) }
+        assertFalse(unsupported.submit("North", "18") { true })
+        gateway.answer = canned
+        val uncertain = open()
+        gateway.answer = { call -> if (call.method == method)
+            """{"accepted":true,"revision":1,"id":"different","action":"a"}""" else canned(call) }
+        assertFalse(uncertain.submit("North", "18") { true })
+        assertFalse(uncertain.submit("North", "18") { true })
+        val offline = open()
+        gateway.connection.stop()
+        testScheduler.runCurrent()
+        assertFalse(offline.submit("North", "18") { true })
+        assertEquals(2, transport.sent.value.count { it.isCall(method) })
+        assertFalse(transport.sent.value.any { it.isCall("prompt.submit") || it.isCall("clarify.respond") })
+    }
+
+    @Test
     fun pluginResultUsesOnlyTheCanonicalConversationConfirmedByResume() = runTest {
         val method = "plugin.studio.chat_result.v1"
         val (connection, transport) = setup(backgroundScope, mapOf(
@@ -184,7 +342,8 @@ class ChatSessionTest {
             when (call.method) {
                 "runtime.describe" -> """{"capabilities":["plugin-rpc-v1"]}"""
                 "plugins.manage" -> """{"plugins":[{"key":"studio","name":"studio","status":"enabled","tools":["$registered"]}]}"""
-                "plugin.studio.chat_result.v1" -> """{"id":"job","revision":4,"text":"Finished","final":true}"""
+                "plugin.studio.chat_result.v1" -> """{"id":"job","revision":4,"text":"Finished","final":true,
+                    "view":{"v":1,"kind":"facts","rows":[{"label":"Swatches","value":"2"}]}}"""
                 else -> canned(call)
             }
         }
@@ -196,6 +355,7 @@ class ChatSessionTest {
         observe()
         testScheduler.runCurrent()
         assertEquals("Finished", seen.single().text)
+        assertEquals(listOf(PluginFact("Swatches", "2")), seen.single().facts)
         assertEquals(1, transport.sent.value.count { it.isCall("plugin.studio.chat_result.v1") })
         assertFalse(transport.sent.value.any { it.isCall("prompt.submit") })
     }
@@ -217,8 +377,8 @@ class ChatSessionTest {
     fun pluginResultRejectsUnknownOrUnsafeContentWithoutLosingOrdinaryText() {
         fun snapshot(fields: String) =
             HermesJson.parseToJsonElement("""{"id":"job","revision":1,$fields}""").jsonObject.snapshot("studio", "job")
-        assertNull(pluginResultId(JsonPrimitive("""{"kyllene_result_v2":"job"}""")))
-        assertNull(pluginResultId(JsonPrimitive("""{"kyllene_result_v1":"../../other"}""")))
+        assertNull(pluginResultRef("paint", JsonPrimitive("""{"kyllene_result_v2":"job"}""")))
+        assertNull(pluginResultRef("paint", JsonPrimitive("""{"kyllene_result_v1":"../../other"}""")))
         assertNull(snapshot(""""files":[{"name":"path","url":"https://example.org"},{"name":"bad.png","base64":"???"}]"""))
         val literal = """MEDIA:/private ::preview{file="demo.html"}"""
         val result = assertNotNull(snapshot(""""text":${JsonPrimitive(literal)},"files":[{"name":"movie.mp4","base64":"YQ=="},{"name":"recording.wav","base64":"Yg=="}]"""))
@@ -234,7 +394,8 @@ class ChatSessionTest {
         val (chat, transport) = authorityChat(backgroundScope, mapOf(
             "runtime.describe" to """{"capabilities":["plugin-rpc-v1"]}""",
             "plugins.manage" to """{"plugins":[{"key":"studio","name":"studio","status":"enabled","tools":["paint"]}]}""",
-            method to """{"id":"job","revision":1,"text":"Rendering"}""",
+            method to """{"id":"job","revision":1,"text":"Rendering",
+                "view":{"v":1,"kind":"facts","rows":[{"label":"Swatches","value":"1"}]}}""",
         )) { null }
         transport.push(authorityEvent("tool.start", "a", """{"tool_id":"c","name":"paint"}"""))
         transport.push(authorityEvent("tool.complete", "a", """{"tool_id":"c","result":{"kyllene_result_v1":"job"}}"""))
@@ -246,6 +407,7 @@ class ChatSessionTest {
         backgroundScope.launch { chat.pluginResults(tool, StandardTestDispatcher(testScheduler)).collect { seen.add(it) } }
         testScheduler.runCurrent()
         assertEquals("Rendering", seen.single().text)
+        assertEquals(listOf(PluginFact("Swatches", "1")), seen.single().facts)
         assertEquals("stored-1", transport.sent.value.single { it.isCall(method) }.param("session_id"))
         val canned = gateway.answer
         var failRead = true
@@ -272,6 +434,7 @@ class ChatSessionTest {
         hint(revision = 4)
         testScheduler.advanceTimeBy(300)
         assertEquals(listOf(1L, 3L), seen.map { it.revision })
+        assertTrue(seen.last().facts.isEmpty())
         assertEquals(listOf("a.png", "b.png", "report.pdf"), seen.last().media.map { it.name })
         assertEquals(listOf(true, true, false), seen.last().media.map { it.isImage })
         assertEquals(3, transport.sent.value.count { it.isCall(method) })
