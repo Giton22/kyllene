@@ -15,6 +15,7 @@ import dev.hermeskotlin.core.cache.OfflineCache
 import dev.hermeskotlin.core.cache.OfflineDatabase
 import dev.hermeskotlin.core.chat.AttentionTracker
 import dev.hermeskotlin.core.phone.AgentScreens
+import dev.hermeskotlin.core.chat.BotReplyThreadJournal
 import dev.hermeskotlin.core.chat.ChatHost
 import dev.hermeskotlin.core.chat.ChatLinks
 import dev.hermeskotlin.core.chat.DraftStore
@@ -96,7 +97,7 @@ expect val platformModule: Module
 
 val coreModule = module {
     single { CoroutineScope(SupervisorJob() + Dispatchers.Default) }
-    single { PersistentCookiesStorage(get()) }
+    single { PersistentCookiesStorage(get(), get()) }
     single { WebCookieJar(get(), get(), get(), get()) }
     single { AccessTokens(get()) }
     single { NativeTokens(get()) }
@@ -140,7 +141,8 @@ val coreModule = module {
     single { ToolRiskStore(get()) }
     single { OfflineCache(get<OfflineDatabase>().dao(), get()) { getTimeMillis() } }
     single { ActiveSessions(get(), get(), profiles = get()) }
-    single { ChatHost(get(), get(), get(), get(), get(), get(), active = get()) }
+    single { BotReplyThreadJournal(get()) }
+    single { ChatHost(get(), get(), get(), get(), get(), get(), active = get(), replyThreadJournal = get()) }
     single(createdAtStart = true) { AttentionTracker(get(), get(), get(), get()) }
     single(createdAtStart = true) { SessionWatcher(get(), get(), get(), get(), get()) }
     single { SeenStore(get()) { getTimeMillis() / 1000.0 } }
@@ -150,7 +152,7 @@ val coreModule = module {
     single { SlashApi(get()) }
     single { PetApi(get()) }
     single { BotsApi(get()) }
-    single { ProjectsApi(get()) }
+    single { ProjectsApi(get(), get()) }
     single { ThreadsApi(get()) }
     single { VaultApi(get()) }
     single {

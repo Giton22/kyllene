@@ -67,7 +67,7 @@ class LoopbackHttpReceiver(private val returnUri: String?) : LoopbackReceiver {
             }
             val next = if (returnUri != null) "<a href=\"$returnUri\">Go back to Kyllene</a>" else "You can close this tab."
             val body = "<!doctype html><meta charset=utf-8><meta name=viewport content=\"width=device-width\">" +
-                "<title>Signed in</title><p style=\"font-family:sans-serif;padding:24px\">Signed in. $next</p>"
+                "<title>Kyllene</title><p style=\"font-family:sans-serif;padding:24px\">$next</p>"
             val bytes = body.toByteArray()
             val status = if (returnUri != null) "302 Found\r\nLocation: $returnUri" else "200 OK"
             out.write(

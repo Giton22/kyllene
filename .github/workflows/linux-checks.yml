@@ -9,7 +9,7 @@ permissions:
   contents: read
 jobs:
   checks:
-    runs-on: namespace-profile-linux-x64
+    runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -29,8 +29,8 @@ jobs:
       - name: JVM tests
         run: >
           xvfb-run -a ./gradlew --no-daemon --max-workers=4
-          -Dorg.gradle.jvmargs="-Xmx6g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8"
-          -Dkotlin.daemon.jvmargs="-Xmx3g"
+          -Dorg.gradle.jvmargs="-Xmx4g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8"
+          -Dkotlin.daemon.jvmargs="-Xmx2g"
           :shared:core:jvmTest :shared:designsystem:jvmTest :shared:ui:jvmTest
           :shared:wearlink:jvmTest :desktopApp:jvmTest :desktopApp:compileKotlinJvm
       - name: Credits script

@@ -96,6 +96,7 @@ import dev.hermeskotlin.ui.useAppTextContextMenu
 import dev.hermeskotlin.desktop.resources.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.jetbrains.compose.resources.stringResource
+import org.jetbrains.compose.resources.getString
 import org.koin.core.context.startKoin
 import dev.hermeskotlin.core.connection.ConnectionState
 import dev.hermeskotlin.core.connection.GatewayConnection
@@ -175,6 +176,7 @@ fun main(args: Array<String>) {
     val startup = if (startupCapable) runBlocking { BackgroundStartup.load(koin.get(), portal::request) } else null
     val startHidden = startup != null && backgroundLaunch(args, startup.state.value.choice, startupCapable)
     val saved = WindowMemory.read(koin.get())
+    WindowMemory.preload(koin.get(), WindowMemory.CHAT_KEY)
     // The same mark as docs/logo.svg, for the title bar, the taskbar and the tray.
     val icon = Thread.currentThread().contextClassLoader.getResourceAsStream("herald.svg")!!.use { loadSvgPainter(it, Density(1f)) }
     WindowsToasts.register(icon.toAwtImage(Density(1f), LayoutDirection.Ltr, Size(256f, 256f)), appDataDir)
@@ -236,6 +238,7 @@ fun main(args: Array<String>) {
         val approveOnce = stringResource(Res.string.notice_approve_once)
         val deny = stringResource(Res.string.notice_deny)
         val noticeLabels = rememberUpdatedState(approveOnce to deny)
+        val pushInbox = remember { linuxPushInbox(koin.get<PushKeys>()) }
         val linuxNotices = remember {
             if (System.getProperty("os.name") != "Linux") null else {
                 lateinit var notices: LinuxNotifications
@@ -244,7 +247,7 @@ fun main(args: Array<String>) {
                     onFailure = { id, action -> notices.failed(id, action) },
                     onUnavailable = { notices.unavailable() },
                 )
-                notices = LinuxNotifications(delivery, actionLabels = { noticeLabels.value }, fallback = { notice, owner ->
+                notices = LinuxNotifications(delivery, order = LinuxReplyOrder(pushInbox, koin.get()), actionLabels = { noticeLabels.value }, fallback = { notice, owner ->
                     lastLinuxOwner = owner
                     tray.sendNotification(Notification(notice.title, notice.body, Notification.Type.None))
                 }) { settingsStore.settings.value ?: AppSettings() }
@@ -257,7 +260,6 @@ fun main(args: Array<String>) {
         LaunchedEffect(Unit) { koin.get<PushApi>().registrations.collectLatest { linuxNotices?.reconcile() } }
 
         val connection = remember { koin.get<GatewayConnection>() }
-        val pushInbox = remember { linuxPushInbox(koin.get<PushKeys>()) }
         LaunchedEffect(pushInbox) {
             val inbox = pushInbox ?: return@LaunchedEffect
             val gateways = koin.get<GatewayRepository>()
@@ -312,7 +314,7 @@ fun main(args: Array<String>) {
                         })
                     }
                 }, usesReplyPreference = isReply, answer = {})
-                linuxNotices?.post(projected.notice, owner, fromPush = isReply)
+                linuxNotices?.post(projected.notice, owner, fromPush = isReply, source = sub) { !isReply || !foreground() }
             }, persist = { url, message ->
                 InboxRun.from(message)?.let { run -> koin.get<InboxStore>().receive(url, run).nameOf(run) }
             }, status = { detail ->
@@ -321,6 +323,19 @@ fun main(args: Array<String>) {
             }).start(this)
         }
 
+        // The taskbar button flashes (the Dock icon bounces once) until the user comes back.
+        fun askForAttention() {
+            if (!focused.value) runCatching {
+                if (Taskbar.isTaskbarSupported()) {
+                    val taskbar = Taskbar.getTaskbar()
+                    val window = frame
+                    when {
+                        window != null && taskbar.isSupported(Taskbar.Feature.USER_ATTENTION_WINDOW) -> taskbar.requestWindowUserAttention(window)
+                        taskbar.isSupported(Taskbar.Feature.USER_ATTENTION) -> taskbar.requestUserAttention(true, false)
+                    }
+                }
+            }
+        }
         fun linuxPost(notice: DesktopNotice, owned: () -> Boolean, open: (ChatSession, () -> Boolean) -> Unit) {
             val origin = notice.origin ?: return
             val source = origin.session
@@ -333,7 +348,20 @@ fun main(args: Array<String>) {
                     if (valid()) notice.request?.let { source.answer(it, InputAnswers.approval(choice)) }
                 }
             }
-            linuxNotices?.post(notice, owner)
+            val api = koin.get<PushApi>()
+            val registration = api.registrations.value
+            scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                try {
+                    val shown = linuxNotices?.post(notice, owner) {
+                        liveNoticeEligible(notice, origin.unfocused) { api.registrations.value == registration }
+                    }
+                    if (shown == true) askForAttention()
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    if (valid() && pushInbox != null) koin.get<PushSetup>().reportReceiver(getString(Res.string.push_notice_failed))
+                }
+            }
         }
 
         /**
@@ -392,19 +420,6 @@ fun main(args: Array<String>) {
         // Chats opened in windows of their own, each with its own key so closing one keeps the others' state.
         val chatWindows = remember { mutableStateListOf<PoppedChat>() }
         var nextWindow by remember { mutableStateOf(0) }
-        // The taskbar button flashes (the Dock icon bounces once) until the user comes back.
-        fun askForAttention() {
-            if (!focused.value) runCatching {
-                if (Taskbar.isTaskbarSupported()) {
-                    val taskbar = Taskbar.getTaskbar()
-                    val window = frame
-                    when {
-                        window != null && taskbar.isSupported(Taskbar.Feature.USER_ATTENTION_WINDOW) -> taskbar.requestWindowUserAttention(window)
-                        taskbar.isSupported(Taskbar.Feature.USER_ATTENTION) -> taskbar.requestUserAttention(true, false)
-                    }
-                }
-            }
-        }
         val post: (DesktopNotice) -> Unit = { notice ->
             lastNotice = notice
             // Windows' own notification where it can be had (it has buttons and stays in the Action Center);
@@ -421,8 +436,10 @@ fun main(args: Array<String>) {
                 }
                 shortcuts.fire(Shortcut.RevealChat(source, current))
             }
-            else if (!WindowsToasts.show(notice, approveOnce, deny)) tray.sendNotification(Notification(notice.title, notice.body, Notification.Type.None))
-            askForAttention()
+            else {
+                if (!WindowsToasts.show(notice, approveOnce, deny)) tray.sendNotification(Notification(notice.title, notice.body, Notification.Type.None))
+                askForAttention()
+            }
         }
         LaunchedEffect(Unit) { DesktopNotifier(koin.get(), settingsStore, focused, post) { linuxNotices?.reconcile() }.start(this) }
         // The global shortcut from any app, while the setting is on.
@@ -588,7 +605,6 @@ fun main(args: Array<String>) {
                                     if (at >= 0) chatWindows[at] = chatWindows[at].let { it.copy(raise = it.raise + 1, raiseGuard = current) }
                                 },
                             )
-                            askForAttention()
                         }
                     },
                     onClose = { chatWindows.removeAll { it.key == popped.key }; linuxNotices?.reconcile() },

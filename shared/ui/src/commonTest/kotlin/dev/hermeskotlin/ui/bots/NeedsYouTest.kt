@@ -57,17 +57,70 @@ class NeedsYouTest {
     }
 
     @Test
-    fun runningBotsMatchesEveryBotsActiveChatNotJustTheOpenOne() {
+    fun runningBotsMatchesOnlyCanonicalBotChats() {
         val scribe = bot("scribe", chat = "root", resolved = "tip")
         val ops = bot("ops", chat = "c2")
-        val idle = bot("cadence", chat = "c3")
-        val withLast = Bot(name = "scout", lastSession = BotSession(id = "c4"))
-
-        val active = runningBots(
-            bots = listOf(scribe, ops, idle, withLast),
-            running = mapOf("tip" to true, "c2" to true, "c3" to false, "c4" to true),
+        val idleWithBusyRegularChat = Bot(
+            name = "cadence",
+            canonicalSession = BotSession(id = "c3"),
+            lastSession = BotSession(id = "regular-1"),
+        )
+        val noBotChatWithBusyRegularChat = Bot(
+            name = "scout",
+            lastSession = BotSession(id = "regular-2"),
         )
 
-        assertEquals(setOf("scribe", "ops", "scout"), active)
+        val active = runningBots(
+            bots = listOf(scribe, ops, idleWithBusyRegularChat, noBotChatWithBusyRegularChat),
+            running = mapOf(
+                "tip" to true,
+                "c2" to true,
+                "c3" to false,
+                "regular-1" to true,
+                "regular-2" to true,
+            ),
+        )
+
+        assertEquals(setOf("scribe", "ops"), active)
+    }
+
+    @Test
+    fun runningBotsClearsWhenCanonicalChatStopsEvenIfAnotherChatInProfileIsBusy() {
+        val work = Bot(
+            name = "work",
+            canonicalSession = BotSession(id = "bot-root", resolvedId = "bot-tip"),
+            lastSession = BotSession(id = "regular-1"),
+        )
+
+        assertEquals(
+            setOf("work"),
+            runningBots(listOf(work), running = mapOf("bot-tip" to true, "regular-1" to true)),
+        )
+        assertEquals(
+            emptySet(),
+            runningBots(listOf(work), running = mapOf("bot-tip" to false, "regular-1" to true)),
+        )
+    }
+
+    @Test
+    fun runningBotsIsolatesBusyBotChatsAcrossProfiles() {
+        val alpha = Bot(
+            name = "alpha",
+            canonicalSession = BotSession(id = "alpha-bot"),
+            lastSession = BotSession(id = "alpha-regular"),
+        )
+        val beta = Bot(
+            name = "beta",
+            canonicalSession = BotSession(id = "beta-bot"),
+            lastSession = BotSession(id = "beta-regular"),
+        )
+
+        assertEquals(
+            setOf("alpha"),
+            runningBots(
+                bots = listOf(alpha, beta),
+                running = mapOf("alpha-bot" to true, "beta-bot" to false, "beta-regular" to true),
+            ),
+        )
     }
 }

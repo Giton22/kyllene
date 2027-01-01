@@ -1016,6 +1016,73 @@ class ChatSessionResumeTest {
 
     private fun ChatState.keys() = messages.map { it.key }
 
+    private fun wakes(count: Int) = (3 until 3 + count).map { id ->
+        if (id % 2 == 1) """{"id":$id,"role":"user","display_kind":"internal_notification","content":"Wake"}"""
+        else """{"id":$id,"role":"assistant","content":"[SILENT]"}"""
+    }
+
+    @Test
+    fun aChatOpensPastSilentWakesWithoutScrolling() = runTest {
+        val stored = rowsUpTo(2) + wakes(120)
+        val (chat, _) = longChat(backgroundScope, stored.size, stored)
+        testScheduler.runCurrent()
+
+        assertEquals(listOf("row-1", "row-2"), chat.state.value.keys())
+        assertFalse(chat.state.value.olderMessages)
+    }
+
+    @Test
+    fun aHiddenSubmissionIsNotAVisiblePrompt() = runTest {
+        val hidden = """{"id":63,"role":"user","display_kind":"hidden","display_metadata":{"submission_id":"wake"}}"""
+        val stored = rowsUpTo(2) + wakes(60) + hidden
+        val (chat, _) = longChat(backgroundScope, stored.size, stored)
+        testScheduler.runCurrent()
+
+        assertEquals("row-1", chat.state.value.messages.first().key)
+        assertEquals("row-2", chat.state.value.messages[1].key)
+    }
+
+    @Test
+    fun aLongSilentHistoryStopsAtTheReadLimit() = runTest {
+        val stored = wakes(HISTORY_PAGE + 9 * HISTORY_PAGE_MAX)
+        val (chat, _) = longChat(backgroundScope, stored.size, stored)
+        testScheduler.runCurrent()
+
+        assertTrue(chat.state.value.olderMessages)
+        assertEquals(9, reads.size)
+    }
+
+    @Test
+    fun aSingleVisibleReplyNeedsNoExtraPage() = runTest {
+        val stored = wakes(120) + """{"id":123,"role":"assistant","content":"Here"}"""
+        val (chat, _) = longChat(backgroundScope, stored.size, stored)
+        testScheduler.runCurrent()
+
+        assertEquals(listOf("row-123"), chat.state.value.keys())
+        assertEquals(listOf("$HISTORY_PAGE/0"), reads)
+    }
+
+    @Test
+    fun anEntirelySilentChatStopsAtTheBeginning() = runTest {
+        val (chat, _) = longChat(backgroundScope, 120, wakes(120))
+        testScheduler.runCurrent()
+
+        assertTrue(chat.state.value.messages.isEmpty())
+        assertFalse(chat.state.value.olderMessages)
+        assertEquals(2, reads.size)
+    }
+
+    @Test
+    fun aFailedReadPastSilentWakesDoesNotRetry() = runTest {
+        beforeRead = { if (reads.size > 1) error("Offline") }
+        val (chat, _) = longChat(backgroundScope, 120, wakes(120))
+        testScheduler.runCurrent()
+
+        assertTrue(chat.state.value.olderMessages)
+        assertTrue(chat.state.value.error != null)
+        assertEquals(2, reads.size)
+    }
+
     @Test
     fun aLongChatOpensOnItsNewestPageFromATurnStart() = runTest {
         val (chat, _) = longChat(backgroundScope, 150)

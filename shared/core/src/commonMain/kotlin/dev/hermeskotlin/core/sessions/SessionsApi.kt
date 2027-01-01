@@ -1,5 +1,6 @@
 package dev.hermeskotlin.core.sessions
 
+import dev.hermeskotlin.core.chat.visiblePromptSnippet
 import dev.hermeskotlin.core.gateway.GatewayUrl
 import dev.hermeskotlin.core.network.ApiResult
 import dev.hermeskotlin.core.network.HermesJson
@@ -101,7 +102,7 @@ class SessionsApi(private val client: HttpClient) {
     }.map { response ->
         response.body<SearchResponse>().results
             .distinctBy { it.id }
-            .map { it.copy(snippet = it.snippet?.stripMatchMarkers()) }
+            .map { it.copy(snippet = it.snippet?.stripMatchMarkers()?.visiblePromptSnippet()) }
     }
 
     /**

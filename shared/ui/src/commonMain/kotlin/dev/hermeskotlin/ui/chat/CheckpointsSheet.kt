@@ -418,7 +418,7 @@ private fun DiffText(diff: CheckpointDiff) {
         if (diff.diff.isBlank()) {
             emptyList()
         } else {
-            val raw = diff.diff.trimEnd().lines().take(DIFF_LINES)
+            val raw = stripAnsiEscapes(diff.diff).trimEnd().lines().take(DIFF_LINES)
             val kinds = classifyDiffLines(raw)
             raw.zip(kinds) { line, kind -> trimDiffLine(line) to kind }
         }

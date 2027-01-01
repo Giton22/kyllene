@@ -64,7 +64,9 @@ private data class LiveSessionRequest(val sdp: String, val history: List<LiveHis
 private data class LiveTransport(val sdp: String = "")
 
 @Serializable
-private data class LiveSessionResponse(val transport: LiveTransport? = null)
+private data class LiveSessionResponse(val transport: LiveTransport? = null, val protocol: String? = null)
+
+data class LiveAnswer(val sdp: String, val frameless: Boolean)
 
 /**
  * The gateway's voice relay, the endpoints Desktop's voice chat uses: speech-to-text and
@@ -109,14 +111,17 @@ class AudioApi(private val client: HttpClient) {
      * Trades this device's WebRTC offer for GPT-Live's answer. The gateway makes the call with the OpenAI key,
      * which never reaches the phone, and opens the call with [history], the chat so far. Blank: no answer came.
      */
-    suspend fun startVoiceLive(url: GatewayUrl, offerSdp: String, history: List<LiveHistoryMessage>, profile: String?): ApiResult<String> = apiCall {
+    suspend fun startVoiceLive(url: GatewayUrl, offerSdp: String, history: List<LiveHistoryMessage>, profile: String?): ApiResult<LiveAnswer> = apiCall {
         client.post(url.resolve("api/audio/voice-live/session")) {
             profile?.let { parameter("profile", it) }
             contentType(ContentType.Application.Json)
             setBody(LiveSessionRequest(offerSdp, history))
             waitUpTo(LIVE_SESSION_MS)
         }
-    }.map { it.body<LiveSessionResponse>().transport?.sdp.orEmpty() }
+    }.map {
+        val answer = it.body<LiveSessionResponse>()
+        LiveAnswer(answer.transport?.sdp.orEmpty(), answer.protocol == "frameless_bidi")
+    }
 
     /**
      * Tells the gateway a voice surface is active, so it warms the speech engine before the first
