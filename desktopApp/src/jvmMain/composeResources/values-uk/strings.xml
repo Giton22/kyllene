@@ -23,9 +23,9 @@
     <string name="storage_title">Сховище Kyllene</string>
     <string name="storage_folder">Тека налаштувань:</string>
     <string name="storage_retry">Повторити</string>
-    <string name="storage_start_fresh">Почати заново</string>
+    <string name="storage_start_fresh">З нуля</string>
     <string name="storage_quit">Вийти</string>
-    <string name="storage_with_start_fresh">%1$s «Почати заново» збереже цей файл під іншою назвою та відкриє Kyllene без входу в обліковий запис.</string>
+    <string name="storage_with_start_fresh">%1$s «З нуля» збереже цей файл під іншою назвою та відкриє Kyllene без входу в обліковий запис.</string>
     <string name="storage_unavailable">Kyllene не вдалося отримати ключ сховища. Розблокуйте в’язку ключів стільниці, перевірте доступність порталу Secret і повторіть спробу.</string>
     <string name="storage_cancelled">Розблокування сховища скасовано. Натисніть «Повторити», щоб розблокувати його; наявні дані збережено.</string>
     <string name="storage_corrupt">Kyllene не вдалося відкрити зашифровані налаштування. Відновіть справну резервну копію або скористайтеся початковою ідентичністю застосунку. Наявні дані збережено.</string>
