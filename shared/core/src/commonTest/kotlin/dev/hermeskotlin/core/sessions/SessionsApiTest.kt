@@ -84,6 +84,19 @@ class SessionsApiTest {
     }
 
     @Test
+    fun botSessionsViewIncludesInternalRuns() = runTest {
+        val queries = mutableListOf<String>()
+        val api = api { request ->
+            queries += request.url.encodedQuery
+            respond("""{"sessions":[],"total":0}""", HttpStatusCode.OK, json)
+        }
+
+        api.list(url, filter = SessionListFilter.BotSessions, profile = "work")
+
+        assertEquals("profile=work&limit=50&offset=0&archived=include&order=recent&include_internal=true", queries.single())
+    }
+
+    @Test
     fun patchSendsTheChangedFieldWithTheRowsMutationIdentity() = runTest {
         var body: String? = null
         var method: HttpMethod? = null

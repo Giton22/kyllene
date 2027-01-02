@@ -15,12 +15,15 @@ class BotSessionsTest {
             SessionSummary("job", source = "desktop", createdSource = "cron"),
             SessionSummary("old", source = "cli", archived = true),
             SessionSummary("delegate", source = "subagent"),
+            SessionSummary("tool-run", source = "tool"),
+            SessionSummary("board-run", source = "kanban"),
+            SessionSummary("quick-run", source = "oneshot"),
             SessionSummary("bridge", source = "telegram"),
             SessionSummary("unknown"),
         )
         fun ids(filter: BotSessionFilter) = page.botSessions(canonical, filter).map { it.id }
         assertEquals(listOf("old", "bridge"), ids(BotSessionFilter.Chats))
-        assertEquals(listOf("job", "delegate"), ids(BotSessionFilter.Background))
-        assertEquals(listOf("job", "old", "delegate", "bridge", "unknown"), ids(BotSessionFilter.All))
+        assertEquals(listOf("job", "delegate", "tool-run", "board-run", "quick-run"), ids(BotSessionFilter.Background))
+        assertEquals(listOf("job", "old", "delegate", "tool-run", "board-run", "quick-run", "bridge", "unknown"), ids(BotSessionFilter.All))
     }
 }
