@@ -68,6 +68,17 @@ class LinuxPushInboxTest {
         assertNull(reopened.receive(resumed, f.event()))
     }
 
+    @Test fun theSignedReplyRowSurvivesWithoutReplacingEnvelopeReplayProtection() {
+        val f = Fixture()
+        val inbox = f.inbox()
+        val sub = assertNotNull(inbox.subscription(URL))
+        val message = f.message.copy(replyRowId = 103)
+        assertEquals(message, inbox.receive(sub, f.event(message)))
+        assertNull(inbox.receive(sub, f.event(message.copy(replyRowId = 105))))
+        val late = message.copy(id = "two", replyRowId = 101)
+        assertEquals(late, inbox.receive(sub, f.event(late)))
+    }
+
     @Test fun invalidAndStaleEventsCannotAdvanceTheCursorOrModifyStorage() {
         val f = Fixture()
         val inbox = f.inbox()
@@ -120,6 +131,9 @@ class LinuxPushInboxTest {
             val failure = assertFailsWith<IllegalStateException> { inbox.receive(subscription, f.event()) }
             assertFalse(failure.message.orEmpty().contains("private-corrupt-replay"))
             assertEquals(corrupt, f.store.values[cache])
+            assertFailsWith<PushInboxException> { inbox.subscription(URL) }
+            val pinned = assertNotNull(inbox.pin(URL))
+            assertEquals(subscription.copy(sinceSeconds = null), pinned)
         }
         f.store.values[cache] = original
         assertNull(inbox.receive(subscription, f.event()))

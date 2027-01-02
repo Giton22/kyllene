@@ -1,5 +1,12 @@
 import org.jetbrains.compose.desktop.application.dsl.TargetFormat
 import org.jetbrains.compose.desktop.application.tasks.AbstractProguardTask
+import java.io.RandomAccessFile
+import java.nio.file.FileVisitResult
+import java.nio.file.Files
+import java.nio.file.LinkOption
+import java.nio.file.Path
+import java.nio.file.SimpleFileVisitor
+import java.nio.file.attribute.BasicFileAttributes
 
 plugins {
     alias(libs.plugins.kotlin.multiplatform)
@@ -180,6 +187,269 @@ afterEvaluate {
             val helper = runtime.get().asFile.resolve("lib/jcef_helper")
             if (helper.isFile) {
                 check(helper.setExecutable(true, false) && helper.canExecute()) { "Couldn't make $helper executable" }
+            }
+        }
+    }
+}
+
+// On macOS, JBR keeps Chromium Embedded Framework and the JCEF helper apps beside Home in Contents/Frameworks, outside
+// jcef.jmod. jlink only produces Home and jpackage copies only that into Contents/runtime/Contents/Home, so the
+// frameworks must be copied into the app image with symlinks intact and signed inside-out before jpackage wraps the
+// app into a DMG.
+if (System.getProperty("os.name").startsWith("Mac")) {
+    afterEvaluate {
+        val jdk = File(compose.desktop.application.javaHome)
+        val macOs = compose.desktop.application.nativeDistributions.macOS
+        val macSigning = macOs.signing
+        val signEnabled = macSigning.sign
+        val signIdentity = macSigning.identity
+        val signKeychain = macSigning.keychain
+        val signPrefix = macSigning.prefix
+        val bundleId = macOs.bundleID
+        val isAppStore = macOs.appStore
+        val projectDirFile = projectDir
+        val rootDirFile = rootDir
+
+        tasks.withType<org.jetbrains.compose.desktop.application.tasks.AbstractJPackageTask>().configureEach {
+            if (targetFormat != TargetFormat.AppImage) return@configureEach
+            val appDestDir = destinationDir
+            val appPackageName = packageName
+            val appEntitlements = macEntitlementsFile
+            val runtimeEntitlements = macRuntimeEntitlementsFile
+
+            doLast {
+                fun runChecked(vararg command: String) {
+                    val process = ProcessBuilder(*command).redirectErrorStream(true).start()
+                    val output = process.inputStream.bufferedReader().readText()
+                    check(process.waitFor() == 0) {
+                        "Command failed (${command.joinToString(" ")}):\n$output"
+                    }
+                }
+
+                // Returns 1 for a Mach-O executable (needs entitlements), 0 for a Mach-O library/bundle, or null.
+                fun machOKind(file: File): Int? {
+                    val length = file.length()
+                    if (length < 16L) return null
+                    return RandomAccessFile(file, "r").use { raf ->
+                        fun readHeader(offset: Long): Int? {
+                            if (offset < 0L || offset + 16L > length) return null
+                            raf.seek(offset)
+                            val littleEndian = when (raf.readInt()) {
+                                0xCEFAEDFE.toInt(), 0xCFFAEDFE.toInt() -> true
+                                0xFEEDFACE.toInt(), 0xFEEDFACF.toInt() -> false
+                                else -> return null
+                            }
+                            raf.seek(offset + 12L)
+                            val rawType = raf.readInt()
+                            val fileType = if (littleEndian) Integer.reverseBytes(rawType) else rawType
+                            return if (fileType == 2) 1 else 0 // MH_EXECUTE == 2
+                        }
+                        when (raf.readInt()) {
+                            0xCAFEBABE.toInt() -> {
+                                // Distinguish Mach-O universal binaries from Java .class files (major version >= 45).
+                                val archCount = raf.readInt()
+                                if (archCount !in 1..20 || length < 8L + archCount.toLong() * 20L) return@use null
+                                raf.seek(16L)
+                                readHeader(Integer.toUnsignedLong(raf.readInt()))
+                            }
+                            0xCAFEBABF.toInt() -> {
+                                val archCount = raf.readInt()
+                                if (archCount !in 1..20 || length < 8L + archCount.toLong() * 32L) return@use null
+                                raf.seek(16L)
+                                readHeader(raf.readLong())
+                            }
+                            else -> readHeader(0L)
+                        }
+                    }
+                }
+
+                fun readBundleExecutable(plistFile: File, fallback: String): String {
+                    if (!plistFile.isFile) return fallback
+                    val text = runCatching { plistFile.readText() }.getOrNull() ?: return fallback
+                    val match = Regex("<key>CFBundleExecutable</key>\\s*<string>([^<]+)</string>").find(text)
+                    return match?.groupValues?.get(1)?.trim()?.takeIf { it.isNotEmpty() } ?: fallback
+                }
+
+                fun collectBundleMainExecutables(bundle: File): List<Path> {
+                    val paths = mutableListOf<Path>()
+                    if (bundle.name.endsWith(".framework")) {
+                        val fallback = bundle.name.removeSuffix(".framework")
+                        val rootExec = readBundleExecutable(bundle.resolve("Resources/Info.plist"), fallback)
+                        paths.add(bundle.resolve(rootExec).toPath().normalize())
+                        val versionsDir = bundle.resolve("Versions")
+                        if (versionsDir.isDirectory && !Files.isSymbolicLink(versionsDir.toPath())) {
+                            versionsDir.listFiles()?.forEach { version ->
+                                if (version.isDirectory && !Files.isSymbolicLink(version.toPath())) {
+                                    val verExec = readBundleExecutable(version.resolve("Resources/Info.plist"), fallback)
+                                    paths.add(version.resolve(verExec).toPath().normalize())
+                                }
+                            }
+                        }
+                    } else {
+                        val fallback = bundle.name.substringBeforeLast('.')
+                        val execName = readBundleExecutable(bundle.resolve("Contents/Info.plist"), fallback)
+                        paths.add(bundle.resolve("Contents/MacOS").resolve(execName).toPath().normalize())
+                    }
+                    return paths
+                }
+
+                val sourceFrameworks = jdk.canonicalFile.parentFile?.resolve("Frameworks")
+                check(sourceFrameworks != null && sourceFrameworks.isDirectory) {
+                    "Expected macOS JBR Frameworks directory beside $jdk at $sourceFrameworks"
+                }
+
+                val appDir = appDestDir.get().asFile.resolve("${appPackageName.get()}.app")
+                val runtimeDir = appDir.resolve("Contents/runtime")
+                check(runtimeDir.isDirectory) { "Expected bundled runtime at $runtimeDir" }
+                val destFrameworks = runtimeDir.resolve("Contents/Frameworks")
+
+                if (Files.exists(destFrameworks.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+                    runChecked("/bin/rm", "-rf", destFrameworks.path)
+                }
+                // Preserve .framework symlinks (such as Versions/Current) and helper bundle structure.
+                runChecked("/bin/cp", "-RpP", sourceFrameworks.path, destFrameworks.path)
+                // Strip Finder/quarantine extended attributes that make codesign reject bundles.
+                ProcessBuilder("/usr/bin/xattr", "-cr", destFrameworks.path)
+                    .redirectOutput(ProcessBuilder.Redirect.DISCARD)
+                    .redirectError(ProcessBuilder.Redirect.DISCARD)
+                    .start()
+                    .waitFor()
+
+                val cefFramework = listOf(
+                    destFrameworks.resolve("cef_server.app/Contents/Frameworks/Chromium Embedded Framework.framework"),
+                    destFrameworks.resolve("Chromium Embedded Framework.framework"),
+                ).firstOrNull { it.isDirectory && it.resolve("Chromium Embedded Framework").isFile }
+                check(cefFramework != null) {
+                    "Missing macOS Chromium Embedded Framework bundle under $destFrameworks"
+                }
+
+                val useCert = signEnabled.getOrElse(false)
+                val resolvedIdentity = if (useCert) {
+                    val raw = signIdentity.orNull?.takeIf { it.isNotBlank() }
+                        ?: error("compose.desktop.mac.sign is true but signing identity is not set")
+                    when {
+                        raw.startsWith("Developer ID Application:") ||
+                            raw.startsWith("3rd Party Mac Developer Application:") -> raw
+                        isAppStore -> "3rd Party Mac Developer Application: $raw"
+                        else -> "Developer ID Application: $raw"
+                    }
+                } else {
+                    "-"
+                }
+                val resolvedKeychain = if (useCert) {
+                    signKeychain.orNull?.takeIf { it.isNotBlank() }?.let { path ->
+                        listOf(File(path), projectDirFile.resolve(path), rootDirFile.resolve(path))
+                            .firstOrNull { it.exists() }
+                            ?: error("Signing keychain not found: $path")
+                    }
+                } else {
+                    null
+                }
+                val resolvedPrefix = if (useCert) {
+                    signPrefix.orNull?.takeIf { it.isNotBlank() }
+                        ?: bundleId?.takeIf { '.' in it }?.substringBeforeLast('.')?.plus(".")
+                } else {
+                    null
+                }
+                val runtimeEntFile = runtimeEntitlements.orNull?.asFile
+                val appEntFile = appEntitlements.orNull?.asFile
+
+                fun codesign(target: File, entitlements: File?) {
+                    val command = mutableListOf("/usr/bin/codesign", "--force", "--options", "runtime")
+                    if (useCert) {
+                        command += "--timestamp"
+                        if (resolvedPrefix != null) command += listOf("--prefix", resolvedPrefix)
+                    }
+                    command += listOf("--sign", resolvedIdentity)
+                    if (resolvedKeychain != null) command += listOf("--keychain", resolvedKeychain.absolutePath)
+                    if (entitlements != null) command += listOf("--entitlements", entitlements.absolutePath)
+                    command += target.absolutePath
+                    runChecked(*command.toTypedArray())
+                }
+
+                // Mark the app image as signed before sealing Kyllene.app so JDK 25 jpackage --type dmg copies it
+                // verbatim instead of running AppImageSigner, which strips Hardened Runtime/entitlements and breaks
+                // nested framework/helper bundle signatures.
+                val jpackageXml = appDir.resolve("Contents/app/.jpackage.xml")
+                if (jpackageXml.isFile) {
+                    if (!jpackageXml.canWrite()) jpackageXml.setWritable(true, true)
+                    val xml = jpackageXml.readText()
+                    val updated = when {
+                        xml.contains("<signed>false</signed>") ->
+                            xml.replace("<signed>false</signed>", "<signed>true</signed>")
+                        xml.contains("<signed>true</signed>") -> xml
+                        xml.contains("</jpackage-state>") ->
+                            xml.replace("</jpackage-state>", "  <signed>true</signed>\n</jpackage-state>")
+                        else -> xml
+                    }
+                    if (updated != xml) jpackageXml.writeText(updated)
+                }
+
+                // On x86_64 unsigned builds, Compose's NoCertificateSigner strips signatures from Contents/Home
+                // without ad-hoc re-signing them; include Contents/Home so every runtime binary is consistently signed.
+                val rootsToSign = if (!useCert && System.getProperty("os.arch") != "aarch64") {
+                    listOf(destFrameworks, runtimeDir.resolve("Contents/Home"))
+                } else {
+                    listOf(destFrameworks)
+                }
+
+                val machOFiles = mutableListOf<Pair<File, Int>>()
+                val nestedBundles = mutableListOf<File>()
+                rootsToSign.filter { it.isDirectory }.forEach { rootDirToSign ->
+                    val rootPath = rootDirToSign.toPath()
+                    Files.walkFileTree(
+                        rootPath,
+                        object : SimpleFileVisitor<Path>() {
+                            override fun preVisitDirectory(dir: Path, attrs: BasicFileAttributes): FileVisitResult {
+                                if (attrs.isSymbolicLink) return FileVisitResult.SKIP_SUBTREE
+                                val file = dir.toFile()
+                                if (!file.canWrite()) file.setWritable(true, true)
+                                val name = file.name
+                                if (dir != rootPath &&
+                                    (name.endsWith(".framework") || name.endsWith(".app") || name.endsWith(".xpc"))
+                                ) {
+                                    nestedBundles += file
+                                }
+                                return FileVisitResult.CONTINUE
+                            }
+
+                            override fun visitFile(path: Path, attrs: BasicFileAttributes): FileVisitResult {
+                                if (attrs.isSymbolicLink || !attrs.isRegularFile) return FileVisitResult.CONTINUE
+                                val file = path.toFile()
+                                if (!file.canWrite()) file.setWritable(true, true)
+                                machOKind(file)?.let { kind -> machOFiles += file to kind }
+                                return FileVisitResult.CONTINUE
+                            }
+                        },
+                    )
+                }
+
+                // Exclude each nested bundle's own CFBundleExecutable from the bare-file pass so signing a bundle's
+                // main executable never signs an outer bundle before its inner frameworks and helpers are signed.
+                val bundleMainExecutables = nestedBundles.flatMapTo(mutableSetOf()) { collectBundleMainExecutables(it) }
+                val signingTargets = buildList {
+                    machOFiles
+                        .filterNot { (file, _) -> file.toPath().normalize() in bundleMainExecutables }
+                        .forEach { (file, kind) ->
+                            add(Triple(file, false, if (kind == 1) runtimeEntFile else null))
+                        }
+                    nestedBundles.forEach { bundle ->
+                        add(Triple(bundle, true, if (bundle.name.endsWith(".framework")) null else runtimeEntFile))
+                    }
+                }
+
+                // Sign strictly inside-out (deepest paths first, bare binaries before bundles at the same depth),
+                // then runtime and app.
+                signingTargets
+                    .sortedWith(
+                        compareByDescending<Triple<File, Boolean, File?>> { it.first.toPath().nameCount }
+                            .thenBy { it.second }
+                            .thenBy { it.first.path },
+                    )
+                    .forEach { (target, _, entitlements) -> codesign(target, entitlements) }
+                codesign(runtimeDir, runtimeEntFile)
+                codesign(appDir, appEntFile)
+                runChecked("/usr/bin/codesign", "--verify", "--deep", "--strict", "--verbose=2", appDir.absolutePath)
             }
         }
     }

@@ -39,6 +39,7 @@ import com.composeunstyled.theme.Theme
 import dev.hermeskotlin.designsystem.accentText
 import dev.hermeskotlin.designsystem.colors
 import dev.hermeskotlin.designsystem.components.ResizeHorizontalPointer
+import dev.hermeskotlin.designsystem.components.claimHover
 import dev.hermeskotlin.ui.resources.Res
 import dev.hermeskotlin.ui.resources.chat_detail_rail_width
 import org.jetbrains.compose.resources.stringResource
@@ -65,7 +66,7 @@ internal fun DetailRailDivider(
     var dragWidth by remember { mutableStateOf<Dp?>(null) }
     var focused by remember { mutableStateOf(false) }
     Box(
-        modifier.width(12.dp).fillMaxHeight().pointerHoverIcon(ResizeHorizontalPointer)
+        modifier.width(12.dp).fillMaxHeight().pointerHoverIcon(ResizeHorizontalPointer).claimHover()
             .pointerInput(Unit) { detectTapGestures(onDoubleTap = { saveWidth(null) }) }
             .draggable(
                 state = rememberDraggableState { delta ->

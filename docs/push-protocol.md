@@ -105,7 +105,7 @@ UTF-8 JSON. Every message has:
 
 | `type` | Fields |
 |---|---|
-| `bot_message` | `bot` (profile), `label`, `session` (stored id), `text` |
+| `bot_message` | `bot` (profile), `label`, `session` (stored id), `text`, optional `reply_row_id` (positive signed 64-bit integer) |
 | `approval` | `bot`, `label`, `session`, `request_id`, `command`, `description`, `choices` (subset of `once`, `session`, `deny`; never `always`), `expires` (unix) |
 | `phone_request` | `request_id`. A phone tool call waits on the gateway; the phone fetches it over the direct connection |
 | `phone_call` | `request_id`, `session` (or none, from a scheduled job), `expires` (gateway unix), `reason`, `details` (optional). Optional `profile` identifies the Hermes owner (including explicit `default`) and matches the field in `phone pending`. `phone_call_me` rings: the phone rings from the push alone and sends the outcome back over the direct connection once it has one |
@@ -118,6 +118,16 @@ and it is the dashboard or the messaging gateway, never a one-shot chat. The wat
 `state.db` read-only, about every 3 seconds, for new final assistant replies in the profile's Bot Chat, and
 follows compression to the newest continuation. This catches replies whichever process wrote them. Replies
 older than 15 minutes (after a restart) and silence tokens are not pushed.
+
+When present, `reply_row_id` is that final reply's `messages.id`, the live turn's
+`persisted_turn.final_assistant_row_id`. Linux remembers the highest row notified and which sources
+(live or push) have sent numbered replies per registration, gateway, profile and stored session for
+24 hours plus clock skew and watcher freshness. Once a source has sent a numbered reply for a
+conversation, unnumbered replies from that source are dropped during that window; an unnumbered
+opposite source still pairs by preview for 15 seconds so mixed-version gateways keep notifying. Two
+legacy sources still pair by preview and can arrive out of order. A crash between saving the row and
+posting can lose the notification. Replacing a database without changing the pin or session is
+undetectable. Retire the registration before restoring a database whose row numbers may be reused.
 
 ### Phone → gateway (`p2g`): reserved
 

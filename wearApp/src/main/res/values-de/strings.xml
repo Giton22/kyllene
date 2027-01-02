@@ -121,4 +121,9 @@
     <string name="wear_history_page_too_large">Diese Seite der Unterhaltung ist zu groß für die Uhr.</string>
     <string name="wear_history_transcript_changed">Die Unterhaltung hat sich geändert. Aktualisiere die Ansicht, um sie weiterzulesen.</string>
     <string name="wear_history_rate_limited">Zu viele Versuche. Warte eine Minute und versuche es erneut.</string>
+    <string name="wear_reply_thread">Thread</string>
+    <string name="wear_reply_in_thread">Im Thread antworten</string>
+    <string name="wear_view_reply_thread">Thread öffnen (%1$d)</string>
+    <string name="wear_reply_send">Senden</string>
+    <string name="wear_thread_back">Zurück zum Chat</string>
 </resources>

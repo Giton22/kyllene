@@ -1,11 +1,16 @@
 package dev.hermeskotlin.core.media
 
+import dev.hermeskotlin.core.chat.AttachmentUploads
 import dev.hermeskotlin.core.gateway.GatewayUrl
 import dev.hermeskotlin.core.network.ApiResult
 import dev.hermeskotlin.core.network.apiCall
+import dev.hermeskotlin.core.network.gatewayFailure
 import dev.hermeskotlin.core.network.map
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
+import io.ktor.client.plugins.HttpTimeoutConfig
+import io.ktor.client.plugins.timeout
+import io.ktor.client.request.HttpRequestBuilder
 import io.ktor.client.request.get
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
@@ -55,7 +60,10 @@ class MediaApi(
      */
     suspend fun file(url: GatewayUrl, path: String): ApiResult<ByteArray> {
         val download = apiCall {
-            client.get(url.resolve("api/files/download")) { parameter("path", path) }
+            client.get(url.resolve("api/files/download")) {
+                parameter("path", path)
+                patient()
+            }
         }.map { it.body<ByteArray>() }
         if (download is ApiResult.Success) return download
         val isImage = path.substringAfterLast('.', "").lowercase() in setOf("png", "jpg", "jpeg", "gif", "webp", "bmp")
@@ -81,25 +89,32 @@ class MediaApi(
      * A whole gateway file a reply linked to (`GET /api/fs/download`, which reads through the profile's
      * backend like the preview does).
      */
-    suspend fun download(url: GatewayUrl, path: String, profile: String? = null): ApiResult<ByteArray> =
+    suspend fun download(url: GatewayUrl, path: String, profile: String? = null): ApiResult<ByteArray> = try {
         // Streamed and counted: unlike the managed route, /api/fs/download has no size cap of its own.
         client.prepareGet(url.resolve("api/fs/download")) {
             parameter("path", path)
             profile?.let { parameter("profile", it) }
+            patient()
         }.execute { response ->
             apiCall { response }.let { checked ->
                 if (checked !is ApiResult.Success) return@execute checked.map { ByteArray(0) }
                 if ((response.contentLength() ?: 0) > maxDownloadBytes) return@execute ApiResult.Failed(413, TOO_LARGE)
-                val bytes = try {
-                    response.bodyAsChannel().readRemaining(maxDownloadBytes + 1).readByteArray()
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    return@execute ApiResult.Unavailable(e.message ?: "Download failed")
-                }
+                val bytes = response.bodyAsChannel().readRemaining(maxDownloadBytes + 1).readByteArray()
                 if (bytes.size > maxDownloadBytes) ApiResult.Failed(413, TOO_LARGE) else ApiResult.Success(bytes)
             }
         }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        // Also when no answer came at all: the caller shows a failure, and an exception would end the app.
+        ApiResult.Unavailable(e.message ?: "Download failed", gatewayFailure(e))
+    }
+
+    /** A large file over a slow link takes as long as it takes; only a stall gives up. */
+    private fun HttpRequestBuilder.patient() = timeout {
+        requestTimeoutMillis = HttpTimeoutConfig.INFINITE_TIMEOUT_MS
+        socketTimeoutMillis = AttachmentUploads.STALL_TIMEOUT_MS
+    }
 
     /**
      * Makes the folder [path] on the gateway's machine, and any folders above it that are missing

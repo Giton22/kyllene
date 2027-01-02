@@ -411,7 +411,7 @@ class VoiceController(
             error = conversation.run {
                 call.connect { offer ->
                     when (val answer = audio.startVoiceLive(gateway, offer, conversation.history(), profile)) {
-                        is ApiResult.Success -> answer.value.ifBlank { error(getString(Res.string.voice_error_live_no_answer)) }
+                        is ApiResult.Success -> conversation.accept(answer.value).ifBlank { error(getString(Res.string.voice_error_live_no_answer)) }
                         else -> error(liveFailure(answer))
                     }
                 }

@@ -1,0 +1,8 @@
+- Synced Bot Chat reply threads
+- Render Mermaid diagrams offline on Android and desktop
+- Browse files shared by the agent and bot sessions from the sidebar
+- Show the saved copy at once when a chat opens
+- Approve MCP server installs and browser sign-ins in chat
+- Choose dictation language, local app font, and screenshot controls
+- Optionally hide the Android keyboard after sending
+- Major fixes for voice calls, notifications, sign-ins, and file saves

@@ -12,6 +12,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.key
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -102,6 +103,10 @@ import dev.hermeskotlin.ui.settings.AppLockCover
 import dev.hermeskotlin.ui.settings.PhoneQuestion
 import dev.hermeskotlin.ui.settings.PhoneQuestionDialog
 import dev.hermeskotlin.ui.settings.SettingsScreen
+import dev.hermeskotlin.core.auth.pluginPageUrl
+import dev.hermeskotlin.core.connection.ConnectionState
+import dev.hermeskotlin.core.connection.GatewayConnection
+import dev.hermeskotlin.ui.plugins.LocalWebappGateway
 import dev.hermeskotlin.ui.plugins.PluginWebView
 import dev.hermeskotlin.ui.signin.SignInScreen
 import dev.hermeskotlin.ui.update.LocalSupportOffer
@@ -111,13 +116,16 @@ import dev.hermeskotlin.ui.update.rememberUpdateOffer
 import kotlin.math.roundToInt
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.launch
+import dev.hermeskotlin.core.chat.ChatLinks
 import dev.hermeskotlin.core.inbox.InboxLink
 import dev.hermeskotlin.core.inbox.InboxLinks
 import dev.hermeskotlin.core.rooms.RoomLinks
+import org.koin.compose.currentKoinScope
 import org.koin.compose.koinInject
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.currentStateAsState
 import androidx.compose.runtime.DisposableEffect
@@ -139,6 +147,42 @@ import dev.hermeskotlin.ui.components.rememberTimeWords
 import dev.hermeskotlin.ui.inbox.Words
 import dev.hermeskotlin.ui.resources.*
 import org.jetbrains.compose.resources.stringResource
+
+/** The conversation currently in sight on screen, or [None] when the list, a page, a cover, or nothing is showing. */
+sealed interface VisibleConversation {
+    data object None : VisibleConversation
+
+    /** A chat is on screen; [sessionIds] holds every stored id it goes by, [botName] the bot when it is a bot chat. */
+    data class Chat(val sessionIds: Set<String>, val botName: String? = null) : VisibleConversation
+
+    /** A hosted room is on screen. */
+    data class Room(val roomId: String) : VisibleConversation
+}
+
+@Composable
+internal fun ReportVisibleConversation(
+    conversation: VisibleConversation,
+    onVisibleConversation: (VisibleConversation) -> Unit,
+) {
+    val report by rememberUpdatedState(onVisibleConversation)
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var startEpoch by remember { mutableIntStateOf(0) }
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_START -> startEpoch++
+                Lifecycle.Event.ON_STOP -> report(VisibleConversation.None)
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            report(VisibleConversation.None)
+        }
+    }
+    LaunchedEffect(conversation, startEpoch) { report(conversation) }
+}
 
 /** The current [AppSettings], for screens that change how they draw. */
 val LocalAppSettings = compositionLocalOf { AppSettings() }
@@ -168,6 +212,7 @@ fun App(
     phoneQuestion: PhoneQuestion? = null,
     titleBar: TitleBar? = null,
     onSessionEnded: (gatewayUrl: String) -> Unit = {},
+    onVisibleConversation: (VisibleConversation) -> Unit = {},
 ) {
     // Nothing is drawn until the stored settings are read, so the first frame has the right theme.
     val settingsStore = koinInject<SettingsStore>()
@@ -185,7 +230,7 @@ fun App(
         settingsStore.update { it.copy(zoom = zoom) }
         true
     }
-    ProvideAppLanguage(settings.language) { hermesTheme(palette)(schemeFor(settings, dark)) {
+    ProvideAppLanguage(settings.language) { hermesTheme(palette, settings.fontFamily)(schemeFor(settings, dark)) {
         val ground = Theme[colors][background]
         LaunchedEffect(ground) { onBackground(ground) }
         CompositionLocalProvider(
@@ -202,12 +247,14 @@ fun App(
         ) {
             // The screens leave composition rather than sit under the cover, so their sheets and dialogs
             // (windows of their own) can't show over it. View models and drafts outlive this.
+            val reportVisible by rememberUpdatedState(onVisibleConversation)
+            LaunchedEffect(locked) { if (locked) reportVisible(VisibleConversation.None) }
             AppScreens(titleBar, zoom = if (isDesktop) settings.zoom / 100f else 1f) {
                 PlatformTextContextMenu {
                     if (locked) {
                         AppLockCover(onUnlock)
                     } else {
-                        Routes()
+                        Routes(onVisibleConversation = { reportVisible(it) })
                         PhoneQuestionDialog(phoneQuestion)
                     }
                 }
@@ -295,7 +342,7 @@ fun HeraldTheme(content: @Composable () -> Unit) {
     val density = LocalDensity.current
     // Each window's own count of its open dialogs.
     val modals = remember { OpenModals() }
-    ProvideAppLanguage(settings.language) { hermesTheme(palette)(schemeFor(settings, isDark(settings))) {
+    ProvideAppLanguage(settings.language) { hermesTheme(palette, settings.fontFamily)(schemeFor(settings, isDark(settings))) {
         // As the app's own window has them: text size, code wrap, glow and the desktop's layout. The zoom is the
         // caller's to put under its title bar.
         CompositionLocalProvider(
@@ -323,9 +370,10 @@ private fun callErrorText(error: CallError): String = when (error) {
 }
 
 @Composable
-private fun Routes() {
+private fun Routes(onVisibleConversation: (VisibleConversation) -> Unit = {}) {
     val app: AppViewModel = koinViewModel()
     val route by app.route.collectAsStateWithLifecycle()
+    LaunchedEffect(route !is Route.Chat) { if (route !is Route.Chat) onVisibleConversation(VisibleConversation.None) }
     val callError by app.callError.collectAsStateWithLifecycle()
     val openingCall by app.openingCall.collectAsStateWithLifecycle()
 
@@ -425,6 +473,7 @@ private fun Routes() {
                 Home(
                     r, app, onOpenGateways = { gatewaysOpen = true }, onRevealChat = ::revealChat, chat = chat,
                     openSettings = restoreAsked, onSettingsOpened = { restoreAsked = false }, onCloseBackup = backup::close,
+                    onVisibleConversation = onVisibleConversation,
                 )
             }
         }
@@ -523,6 +572,7 @@ private fun Home(
     openSettings: Boolean = false,
     onSettingsOpened: () -> Unit = {},
     onCloseBackup: () -> Unit = {},
+    onVisibleConversation: (VisibleConversation) -> Unit = {},
 ) {
     val chatState by chat.state.collectAsStateWithLifecycle()
     val untitled = stringResource(Res.string.app_untitled_session)
@@ -545,6 +595,17 @@ private fun Home(
     // A plugin's page open over everything, served by the gateway itself; null when none is open.
     var pluginUrl by rememberSaveable { mutableStateOf<String?>(null) }
     var pluginLabel by rememberSaveable { mutableStateOf<String?>(null) }
+    // Remember whether this gateway is a gateway-hosted Webapp across transient WebSocket reconnects.
+    val homeKoinScope = currentKoinScope()
+    val gatewayConnection = remember(homeKoinScope) { homeKoinScope.getOrNull<GatewayConnection>() }
+    var knownWebappGateway by rememberSaveable(route.gateway.url) { mutableStateOf<Boolean?>(null) }
+    LaunchedEffect(gatewayConnection, route.gateway.url) {
+        gatewayConnection?.state?.collect { state ->
+            if (state is ConnectionState.Connected && state.gateway == route.gateway.gatewayUrl) {
+                knownWebappGateway = state.client.sessionAuthority
+            }
+        }
+    }
     var menuOpen by remember { mutableStateOf(false) }
     // The chat bar's options button, which the desktop's menu hangs from when it opened the menu.
     var menuAnchor by remember { mutableStateOf<Rect?>(null) }
@@ -585,6 +646,10 @@ private fun Home(
 
     // The open chat, once it exists on the gateway (a new chat gets its row with the first prompt).
     val openSessionId = chatState.storedSessionId?.takeIf { route.target.storedSessionId != null || chatState.hasConversation }
+    val filesSessionId = route.target.storedSessionId ?: openSessionId
+    val filesOpen = key(route.target.gateway.gatewayUrl.value, route.target.profile, filesSessionId, route.target.nonce) {
+        rememberSaveable { mutableStateOf(false) }
+    }
 
     // The open bot's chat was started over elsewhere (Desktop, another phone): follow it to the new one,
     // as Desktop does. Never mid-turn. A chat that only moved on by compression is still this one.
@@ -761,6 +826,25 @@ private fun Home(
     // Every id the open chat goes by (a bot's chat moves on after /compress), so it never counts as another.
     val openIds = setOfNotNull(openSessionId, route.target.storedSessionId, openBot?.canonicalSession?.id, openBot?.canonicalSession?.openId)
     LaunchedEffect(openIds) { others.setOpenChat(openIds) }
+    val chatLinks = koinInject<ChatLinks>()
+    val chatLink by chatLinks.pending.collectAsStateWithLifecycle()
+    val openingLink by app.openingLink.collectAsStateWithLifecycle()
+    val boundTarget by remember(chat) { chat.transcript.map { it.owner }.distinctUntilChanged() }.collectAsStateWithLifecycle(null)
+    val drawerCovering by remember { derivedStateOf { sidebar.drawerOver || (sidebar.isOpen && !sidebar.docked) } }
+    val pendingLink = chatLink != null || openingLink || roomLink != null || inboxLink != null || shownInboxLink != null
+    val visibleConversation = when {
+        !lifecycleState.isAtLeast(Lifecycle.State.STARTED) || settingsOpen || pluginUrl != null || editing != null || pageShown || drawerCovering || pendingLink ->
+            VisibleConversation.None
+        openRoom != null -> VisibleConversation.Room(openRoom!!.room.roomId)
+        desktopRoom != null -> VisibleConversation.None
+        else -> {
+            val boundSessionId = openSessionId.takeIf { boundTarget?.sameChatIdentity() == route.target.sameChatIdentity() }
+            val visibleChatIds = setOfNotNull(boundSessionId, route.target.storedSessionId, openBot?.canonicalSession?.id, openBot?.canonicalSession?.openId)
+            val botName = openBot?.name ?: route.target.bot?.name
+            VisibleConversation.Chat(visibleChatIds, botName)
+        }
+    }
+    ReportVisibleConversation(visibleConversation, onVisibleConversation)
     // Bot Chats are hidden sessions, so the chat list doesn't have them; the roster does, with what's unread.
     LaunchedEffect(roster.all, roster.unread) {
         others.setBotChats(
@@ -940,7 +1024,7 @@ private fun Home(
                 onOpenPlugin = { plugin ->
                     // The page lives on the gateway the app is signed in to; view it there.
                     plugin.openPath?.let { path ->
-                        pluginUrl = route.gateway.gatewayUrl.resolve(path)
+                        pluginUrl = pluginPageUrl(route.gateway.gatewayUrl, path)
                         pluginLabel = plugin.label
                     }
                 },
@@ -1011,6 +1095,8 @@ private fun Home(
                         onOpenChat = app::openSession,
                         onSwitchProfile = app::switchProfile,
                         viewModel = chat,
+                        filesOpen = filesOpen.value,
+                        onCloseFiles = { filesOpen.value = false },
                         // Not while a page or the chat's menu covers it: typing there mustn't land in the composer.
                         keysEnabled = chatShown && !menuOpen,
                         sessionsBadge = if (alerts) sessionsBadge else SessionsBadge(),
@@ -1107,11 +1193,9 @@ private fun Home(
     // only while the sheet is up, as the palette's is: it changes on every status poll.
     val pendingShare by app.sharePicker.collectAsStateWithLifecycle()
     val shareList = if (pendingShare != null) sessions.state.collectAsStateWithLifecycle().value else null
-    val shareSeen = if (pendingShare != null) sessions.seen.collectAsStateWithLifecycle().value else null
-    val shareUnread = remember(shareList?.sessions, shareSeen) {
-        if (shareSeen == null) emptySet()
-        else shareList?.sessions.orEmpty().mapNotNull { if (shareSeen.isUnread(it)) it.id else null }.toSet()
-    }
+    val shareUnread = if (pendingShare == null) emptySet() else remember(sessions) {
+        sessions.checkedChats(sessions.state.map { it.sessions }).map { it.unread.keys }
+    }.collectAsStateWithLifecycle(emptySet()).value
     ShareTargetSheet(
         visible = pendingShare != null,
         chats = shareList?.sessions.orEmpty(),
@@ -1138,6 +1222,7 @@ private fun Home(
         onDismiss = { menuOpen = false },
         onRenamed = chat::showTitle,
         onDeleted = leaveDeleted,
+        onFiles = { filesOpen.value = true },
         onUsage = chat::openUsage,
         onProcesses = chat::openProcesses,
         onCheckpoints = chat::openCheckpoints,
@@ -1287,11 +1372,13 @@ private fun Home(
     val openPluginUrl = pluginUrl
     val openPluginTitle = pluginLabel
     if (openPluginUrl != null && openPluginTitle != null) {
-        PluginWebView(
-            url = openPluginUrl,
-            gateway = route.gateway.url,
-            title = openPluginTitle,
-            onClose = { pluginUrl = null; pluginLabel = null },
-        )
+        CompositionLocalProvider(LocalWebappGateway provides knownWebappGateway) {
+            PluginWebView(
+                url = openPluginUrl,
+                gateway = route.gateway.url,
+                title = openPluginTitle,
+                onClose = { pluginUrl = null; pluginLabel = null },
+            )
+        }
     }
 }

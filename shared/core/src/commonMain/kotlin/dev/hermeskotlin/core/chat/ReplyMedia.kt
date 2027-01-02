@@ -6,6 +6,7 @@ import dev.hermeskotlin.core.media.GatewayFile
  * A picture or file a reply points at: a Markdown image (`![alt](src)`) or a `MEDIA:<path>` delivery
  * token. [source] is a gateway path (`/opt/data/...`), an `http(s)` URL or a `data:` URL.
  */
+@kotlinx.serialization.Serializable
 data class ReplyMedia(
     val source: String,
     val name: String,

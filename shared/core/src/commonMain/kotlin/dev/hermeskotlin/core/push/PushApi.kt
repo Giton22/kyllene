@@ -506,10 +506,10 @@ class PushApi(private val connection: GatewayConnection) {
         const val PLUGIN_REPO = "https://github.com/Giton22/hermes-herald-push"
 
         /** The plugin commit this Herald was built and reviewed against. */
-        const val PLUGIN_REF = "20d2ff9eb327798e6c0176b0c9db127f844294d1"
+        const val PLUGIN_REF = "570fc0bffd1dcc3edd228da728277eeaf63adf6f"
 
         /** The version at [PLUGIN_REF]: an older copy on the gateway is offered this as an update. */
-        const val PLUGIN_VERSION = "0.7.2"
+        const val PLUGIN_VERSION = "0.7.3"
 
         /** The oldest plugin this Herald works with; an older copy waits for the user to update it. */
         const val MIN_PLUGIN_VERSION = "0.1.1"

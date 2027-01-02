@@ -33,6 +33,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -95,8 +96,9 @@ internal val LocalOpenToolDetails = staticCompositionLocalOf<((String, String) -
 internal fun Tools(
     tools: List<ToolActivity>, messageKey: String, inlineDetails: Boolean = false, silent: Boolean = false,
     routine: TranscriptEvent.Routine? = null, reasoning: String? = null,
+    expansion: MutableState<Boolean> = rememberSaveable(messageKey) { mutableStateOf(false) },
 ) {
-    var expanded by rememberSaveable(messageKey) { mutableStateOf(false) }
+    var expanded by expansion
     var selectedToolId by rememberSaveable(messageKey) { mutableStateOf<String?>(null) }
     val openToolDetails = LocalOpenToolDetails.current
     val icons = remember(tools) { tools.map { toolIcon(it.name) }.distinct().take(3) }
@@ -279,7 +281,7 @@ internal fun LiveSteps(tools: List<ToolActivity>, messageKey: String) {
 private fun liveToolPreview(tool: ToolActivity, detail: String): String {
     if (tool.risk != null) return stringResource(Res.string.chat_tool_risk)
     return sequenceOf(tool.summary, tool.output, tool.diff)
-        .mapNotNull { it?.lineSequence()?.firstOrNull(String::isNotBlank)?.trim()?.take(240) }
+        .mapNotNull { it?.let(::stripAnsiEscapes)?.lineSequence()?.firstOrNull(String::isNotBlank)?.trim()?.take(240) }
         .firstOrNull { it != detail }
         ?: stringResource(when {
             tool.failed -> Res.string.chat_tool_failed
@@ -435,6 +437,7 @@ internal fun ToolDetailsViewer(
     messageKey: String,
     selectedToolId: String,
     docked: Boolean = false,
+    showBack: Boolean = !docked,
     onDismiss: () -> Unit,
 ) {
     var expandedIds by rememberSaveable { mutableStateOf(arrayOf(selectedToolId)) }
@@ -461,13 +464,13 @@ internal fun ToolDetailsViewer(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                if (!docked) IconButton(Lucide.ArrowLeft, stringResource(Res.string.common_back), onDismiss)
+                if (showBack) IconButton(Lucide.ArrowLeft, stringResource(Res.string.common_back), onDismiss)
                 Text(
                     stringResource(Res.string.chat_tool_details_page),
-                    modifier = if (docked) Modifier.weight(1f) else Modifier,
+                    modifier = if (showBack) Modifier else Modifier.weight(1f),
                     style = Theme[typography][title], color = Theme[colors][text],
                 )
-                if (docked) IconButton(Lucide.X, stringResource(Res.string.chat_close), onDismiss)
+                if (!showBack) IconButton(Lucide.X, stringResource(Res.string.chat_close), onDismiss)
             }
             Column(
                 Modifier.fillMaxWidth().weight(1f).verticalScrollWithBar().padding(horizontal = 16.dp, vertical = 8.dp),
