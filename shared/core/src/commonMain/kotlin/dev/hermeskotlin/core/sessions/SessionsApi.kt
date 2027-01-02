@@ -74,16 +74,36 @@ class SessionsApi(private val client: HttpClient) {
         offset: Int = 0,
         filter: SessionListFilter = SessionListFilter.Recent,
         profile: String? = null,
+    ): ApiResult<SessionPage> = listPage(
+        url = url,
+        limit = limit,
+        offset = offset,
+        archived = filter.archived,
+        source = filter.source,
+        excludeSources = filter.excludeSources,
+        minMessages = filter.minMessages,
+        profile = profile,
+    )
+
+    private suspend fun listPage(
+        url: GatewayUrl,
+        limit: Int,
+        offset: Int,
+        archived: ArchiveFilter,
+        source: String?,
+        excludeSources: List<String>,
+        minMessages: Int,
+        profile: String?,
     ): ApiResult<SessionPage> = apiCall {
         client.get(url.resolve("api/sessions")) {
             profile?.let { parameter("profile", it) }
             parameter("limit", limit.coerceIn(1, 100))
             parameter("offset", offset)
-            if (filter.minMessages > 0) parameter("min_messages", filter.minMessages)
-            parameter("archived", filter.archived.wire)
+            if (minMessages > 0) parameter("min_messages", minMessages)
+            parameter("archived", archived.wire)
             parameter("order", "recent")
-            filter.source?.let { parameter("source", it) }
-            if (filter.excludeSources.isNotEmpty()) parameter("exclude_sources", filter.excludeSources.joinToString(","))
+            source?.let { parameter("source", it) }
+            if (excludeSources.isNotEmpty()) parameter("exclude_sources", excludeSources.joinToString(","))
         }
     }.map { it.body<SessionPage>() }
 
@@ -103,6 +123,38 @@ class SessionsApi(private val client: HttpClient) {
         response.body<SearchResponse>().results
             .distinctBy { it.id }
             .map { it.copy(snippet = it.snippet?.stripMatchMarkers()?.visiblePromptSnippet()) }
+    }
+
+    /**
+     * Every chat whose title contains [query], ignoring case, newest first. Older gateways search only ids and
+     * message text, so this pages through the stored list (archived chats and every source included, as the search
+     * endpoint does) and matches the titles on this side instead. Pages stop once the whole list has been read;
+     * a gateway with a very long list is capped at [TITLE_SEARCH_MAX_PAGES] pages.
+     */
+    suspend fun searchTitles(url: GatewayUrl, query: String, profile: String? = null): ApiResult<List<SessionSummary>> {
+        val needle = query.trim()
+        if (needle.isEmpty()) return ApiResult.Success(emptyList())
+        val found = LinkedHashMap<String, SessionSummary>()
+        var offset = 0
+        repeat(TITLE_SEARCH_MAX_PAGES) {
+            val result = listPage(
+                url = url,
+                limit = TITLE_SEARCH_PAGE_SIZE,
+                offset = offset,
+                archived = ArchiveFilter.Include,
+                source = null,
+                excludeSources = emptyList(),
+                minMessages = 0,
+                profile = profile,
+            )
+            val page = (result as? ApiResult.Success)?.value ?: return result.failureOrNull()!!
+            page.sessions.forEach { row ->
+                if (row.title?.contains(needle, ignoreCase = true) == true && row.id !in found) found[row.id] = row
+            }
+            offset += TITLE_SEARCH_PAGE_SIZE
+            if (page.sessions.isEmpty() || offset >= page.total) return ApiResult.Success(found.values.toList())
+        }
+        return ApiResult.Success(found.values.toList())
     }
 
     /**
@@ -264,6 +316,12 @@ class SessionsApi(private val client: HttpClient) {
     companion object {
         const val PAGE_SIZE = 50
 
+        /** How many chats a title lookup reads per page; the list endpoint's own maximum. */
+        private const val TITLE_SEARCH_PAGE_SIZE = 100
+
+        /** A title lookup stops after this many pages, so a huge or misbehaving list can't hold a search open. */
+        private const val TITLE_SEARCH_MAX_PAGES = 50
+
         /** How many times a write that keeps losing races with other changes to its row is sent. */
         private const val MUTATION_ATTEMPTS = 2
     }
@@ -278,6 +336,16 @@ private fun ApiResult<*>.isMissingRoute(): Boolean =
 
 private fun ApiResult<*>.lostRace(): Boolean =
     this is ApiResult.Failed && status == 409 && (message.contains("revision_conflict") || message.contains("stale_generation"))
+
+/** The same failure without its (empty) value type, for a caller that returns another result instead. */
+private fun ApiResult<*>.failureOrNull(): ApiResult<Nothing>? = when (this) {
+    is ApiResult.Success -> null
+    ApiResult.InvalidCredentials -> ApiResult.InvalidCredentials
+    ApiResult.SessionExpired -> ApiResult.SessionExpired
+    ApiResult.RateLimited -> ApiResult.RateLimited
+    is ApiResult.Unavailable -> this
+    is ApiResult.Failed -> this
+}
 
 /** The gateway's session-write refusal codes, said for the user; other messages (a taken title) pass as they are. */
 private fun ApiResult<Unit>.inWords(): ApiResult<Unit> {
