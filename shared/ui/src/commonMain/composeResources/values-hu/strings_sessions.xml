@@ -130,6 +130,7 @@
     <string name="sessions_goal_and_loops">Cél és ciklusok</string>
     <string name="sessions_export_markdown">Exportálás Markdownként</string>
     <string name="sessions_copy_session_id">Munkamenet-azonosító másolása</string>
+    <string name="sessions_add_home_screen">Hozzáadás a kezdőképernyőhöz</string>
     <string name="sessions_rename_chat">Csevegés átnevezése</string>
     <string name="sessions_rename_chat_detail">Hagyd üresen a cím törléséhez.</string>
     <string name="sessions_delete_chat_title">Törlöd a csevegést?</string>

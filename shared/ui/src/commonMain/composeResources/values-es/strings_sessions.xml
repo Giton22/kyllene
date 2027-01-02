@@ -130,6 +130,7 @@
     <string name="sessions_goal_and_loops">Objetivo y bucles</string>
     <string name="sessions_export_markdown">Exportar como Markdown</string>
     <string name="sessions_copy_session_id">Copiar ID de sesión</string>
+    <string name="sessions_add_home_screen">Añadir a la pantalla de inicio</string>
     <string name="sessions_rename_chat">Cambiar nombre del chat</string>
     <string name="sessions_rename_chat_detail">Déjalo vacío para quitar el título.</string>
     <string name="sessions_delete_chat_title">¿Eliminar el chat?</string>
