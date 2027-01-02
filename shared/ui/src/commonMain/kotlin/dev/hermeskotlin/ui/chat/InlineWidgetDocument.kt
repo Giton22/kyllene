@@ -176,3 +176,29 @@ internal fun widgetDocument(html: String, theme: WidgetTheme, font: String): Str
         "if(f&&e.source===f.contentWindow&&typeof v==='string'&&/^t?b?\\|[0-9,;-]{0,500}\\|[0-9a-z]{1,8}\\|[0-9]{1,5},[0-9]{1,5}$/.test(v))document.title='$WIDGET_REPORT'+v})</script>" +
         "</head><body><iframe title=\"HTML widget\" sandbox=\"allow-scripts\" srcdoc=\"$content\"></iframe></body></html>"
 }
+
+/**
+ * An HTML file's own source as a page. The prelude only sets defaults — the app's colours, the system font, a
+ * readable size — and goes in first in `<head>`, so a file that styles itself wins. Nothing here can fetch.
+ */
+internal fun htmlDocument(html: String, theme: WidgetTheme): String {
+    val prelude = "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">" +
+        "<style>:root{color-scheme:${if (theme.dark) "dark" else "light"};--foreground:${theme.foreground};" +
+        "--muted-foreground:${theme.muted};--accent:${theme.accent};--border:${theme.border};--card:${theme.card}}" +
+        "html,body{margin:0;padding:16px;background:transparent;color:var(--foreground);" +
+        "font-family:system-ui,sans-serif;font-size:${theme.fontSize}px;line-height:1.5}" +
+        "a{color:var(--accent)}img{max-width:100%;height:auto}" +
+        "table{border-collapse:collapse}td,th{border:1px solid var(--border);padding:4px 8px}</style>"
+    // `<header>` and `<heading>` begin the same way, hence the whitespace-or-end after head.
+    // Desktop's widget host supports scripts. Apply the file policy before any supplied markup.
+    val policy = "<!doctype html><meta http-equiv=\"Content-Security-Policy\" " +
+        "content=\"default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; base-uri 'none'; form-action 'none'\">"
+    val head = Regex("<head(\\s[^>]*)?>", RegexOption.IGNORE_CASE).find(html)
+    if (head != null) return policy + html.substring(0, head.range.last + 1) + prelude + html.substring(head.range.last + 1)
+    val root = Regex("<html(\\s[^>]*)?>", RegexOption.IGNORE_CASE).find(html)
+    return policy + if (root != null) {
+        html.substring(0, root.range.last + 1) + "<head>$prelude</head>" + html.substring(root.range.last + 1)
+    } else {
+        "<html><head>$prelude</head><body>$html</body></html>"
+    }
+}

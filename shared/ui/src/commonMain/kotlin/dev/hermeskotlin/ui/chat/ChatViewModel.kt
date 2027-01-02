@@ -1145,6 +1145,11 @@ class ChatViewModel(
         return result
     }
 
+    /**
+     * An explicit file action reads the current copy, even when a later reply reused a path.
+     */
+    internal suspend fun loadDeliveredFile(source: String): ByteArray? = fetchMediaBytes(source)
+
     private fun mediaRevisionOf(scope: String): Int =
         scope.substringAfter('#', "").toIntOrNull() ?: 0
 
