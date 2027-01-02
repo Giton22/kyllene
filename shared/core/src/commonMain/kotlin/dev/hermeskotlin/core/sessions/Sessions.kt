@@ -135,17 +135,19 @@ fun isExternalSource(source: String?): Boolean {
  * The list views. Like Hermes Desktop, Recent leaves out machine-originated runs (cron, oneshot,
  * subagent, etc.) and empty sessions (0 messages) which would otherwise push real conversations
  * off the first page. They stay reachable through search, the archive, and cron runs also through
- * their job (`CronApi.runs`).
+ * their job (`CronApi.runs`). BotSessions asks Hermes v1.1.3+ for internal runs (`include_internal`)
+ * so tool, kanban, and uncontinued one-shot runs stay visible under All and Background.
  */
 enum class SessionListFilter(
     val archived: ArchiveFilter,
     val source: String? = null,
     val excludeSources: List<String> = emptyList(),
     val minMessages: Int = 0,
+    val includeInternal: Boolean = false,
 ) {
     Recent(ArchiveFilter.Exclude, excludeSources = MACHINE_SOURCES, minMessages = 1),
     Archived(ArchiveFilter.Only),
-    BotSessions(ArchiveFilter.Include),
+    BotSessions(ArchiveFilter.Include, includeInternal = true),
 }
 
 /**

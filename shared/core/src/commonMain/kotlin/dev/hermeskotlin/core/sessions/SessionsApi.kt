@@ -84,6 +84,7 @@ class SessionsApi(private val client: HttpClient) {
             parameter("order", "recent")
             filter.source?.let { parameter("source", it) }
             if (filter.excludeSources.isNotEmpty()) parameter("exclude_sources", filter.excludeSources.joinToString(","))
+            if (filter.includeInternal) parameter("include_internal", true)
         }
     }.map { it.body<SessionPage>() }
 
