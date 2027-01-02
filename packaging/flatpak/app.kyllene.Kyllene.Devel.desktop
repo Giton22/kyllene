@@ -7,6 +7,7 @@ Name[es]=Kyllene (desarrollo)
 Name[pt_BR]=Kyllene (desenvolvimento)
 Name[zh_CN]=Kyllene（开发版）
 Name[hu]=Kyllene (fejlesztői verzió)
+Name[uk]=Kyllene (розробка)
 Comment=Client for Hermes Agent
 Comment[de]=Client für Hermes Agent
 Comment[fr]=Client pour Hermes Agent
@@ -14,6 +15,7 @@ Comment[es]=Cliente para Hermes Agent
 Comment[pt_BR]=Cliente para o Hermes Agent
 Comment[zh_CN]=Hermes Agent 客户端
 Comment[hu]=Kliens a Hermes Agenthez
+Comment[uk]=Клієнт для Hermes Agent
 Exec=kyllene %u
 Icon=app.kyllene.Kyllene.Devel
 Terminal=false
@@ -29,6 +31,7 @@ Name[es]=Nuevo chat
 Name[pt_BR]=Nova conversa
 Name[zh_CN]=新对话
 Name[hu]=Új csevegés
+Name[uk]=Новий чат
 Exec=kyllene herald://new-chat
 
 [Desktop Action QuickEntry]
@@ -39,6 +42,7 @@ Name[es]=Entrada rápida
 Name[pt_BR]=Entrada rápida
 Name[zh_CN]=快速输入
 Name[hu]=Gyorsbevitel
+Name[uk]=Швидке введення
 Exec=kyllene herald://quick-entry
 
 [Desktop Action Call]
@@ -49,4 +53,5 @@ Name[es]=Llamar a Hermes
 Name[pt_BR]=Ligar para Hermes
 Name[zh_CN]=呼叫 Hermes
 Name[hu]=Hermes hívása
+Name[uk]=Зателефонувати Hermes
 Exec=kyllene herald://voice-chat

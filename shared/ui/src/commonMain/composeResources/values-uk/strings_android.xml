@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Ukrainian (uk): translated from values/strings_android.xml, in polite formal voice (Ви). -->
+<resources>
+    <string name="android_media_picture_not_shown">Зображення не показано</string>
+    <string name="android_media_picture_failed">Не вдалося завантажити зображення</string>
+    <string name="android_media_audio_not_played">Аудіо не відтворено</string>
+    <string name="android_media_video_not_shown">Відео не показано</string>
+    <string name="android_media_audio_failed">Не вдалося завантажити аудіо</string>
+    <string name="android_media_video_failed">Не вдалося завантажити відео</string>
+    <string name="android_screen_closed">Агент закрив цей екран.</string>
+    <string name="android_screen_part_failed">Не вдалося відобразити цю частину</string>
+    <string name="android_attach_photo_failed">Не вдалося прочитати фото.</string>
+    <string name="android_attach_no_camera">Немає доступного застосунку камери.</string>
+    <string name="android_attach_not_allowed">Застосунок, який поділився файлом, не надав Kyllene дозволу на його читання.</string>
+    <string name="android_attach_read_failed">Не вдалося прочитати файл.</string>
+    <string name="android_attach_photo_too_large">Файл %1$s більший за 50 МБ.</string>
+    <string name="android_attach_file_too_large">Файл %1$s більший за %2$d МБ.</string>
+    <string name="android_attach_unreadable">Не вдалося прочитати %1$s.</string>
+    <string name="android_attach_not_image">Не вдалося прочитати %1$s як зображення.</string>
+    <string name="android_attach_too_much">Це понад 50 МБ вкладень за один раз.</string>
+    <string name="android_widget_update_webview">Оновіть Android System WebView, щоб запустити цей віджет.</string>
+    <string name="android_widget_failed">Не вдалося відобразити цей віджет.</string>
+    <string name="android_save_needs_android_10">Для збереження потрібен Android 10. Скористайтеся кнопкою «Поділитися».</string>
+    <string name="android_save_failed">Не вдалося зберегти %1$s.</string>
+    <string name="android_saved_to">Збережено в %1$s</string>
+</resources>

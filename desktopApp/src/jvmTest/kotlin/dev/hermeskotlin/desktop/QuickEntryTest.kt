@@ -297,6 +297,7 @@ class QuickEntryTest {
             "values-fr" to Locale.FRENCH,
             "values-hu" to Locale.forLanguageTag("hu"),
             "values-pt-rBR" to Locale.forLanguageTag("pt-BR"),
+            "values-uk" to Locale.forLanguageTag("uk"),
             "values-zh-rCN" to Locale.SIMPLIFIED_CHINESE,
         )
         val previous = Locale.getDefault()

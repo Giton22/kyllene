@@ -14,6 +14,8 @@ class AppLanguagesTest {
         assertEquals("zh-CN", appLanguage("zh-Hans-CN")?.tag)
         // A regional variant of a language shipped without a region is that language.
         assertEquals("de", appLanguage("de-AT")?.tag)
+        assertEquals("uk", appLanguage("uk")?.tag)
+        assertEquals("uk", appLanguage("uk-UA")?.tag)
         // A region the app doesn't have isn't swapped for the one it has.
         assertNull(appLanguage("pt-PT"))
         assertNull(appLanguage("zh-TW"))
@@ -29,6 +31,7 @@ class AppLanguagesTest {
         assertEquals("pt-BR", systemAppLanguage("pt", "BR").tag)
         assertEquals("zh-CN", systemAppLanguage("zh", "CN").tag)
         assertEquals("hu", systemAppLanguage("hu", null).tag)
+        assertEquals("uk", systemAppLanguage("uk", "UA").tag)
         // Nothing shipped for it: the app is in English.
         assertEquals("en", systemAppLanguage("pt", "PT").tag)
         assertEquals("en", systemAppLanguage("it", "IT").tag)
@@ -59,7 +62,7 @@ class AppLanguagesTest {
     @Test
     fun eachLanguageNamesItsResourceFolder() {
         assertEquals(
-            listOf("values", "values-de", "values-fr", "values-es", "values-pt-rBR", "values-zh-rCN", "values-hu"),
+            listOf("values", "values-de", "values-fr", "values-es", "values-pt-rBR", "values-zh-rCN", "values-hu", "values-uk"),
             AppLanguages.map { it.resourceFolder },
         )
     }

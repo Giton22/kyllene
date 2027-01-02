@@ -29,7 +29,7 @@ class DesktopActionsTest(unittest.TestCase):
             self.assertEqual(shlex.split(group['Exec']), ['kyllene', uri])
 
     def test_every_shipped_locale_has_launcher_labels(self):
-        for locale in ('de', 'fr', 'es', 'pt_BR', 'zh_CN', 'hu'):
+        for locale in ('de', 'fr', 'es', 'pt_BR', 'zh_CN', 'hu', 'uk'):
             for section in self.entry.sections():
                 group = self.entry[section]
                 for key in ('Name', 'Comment') if section == 'Desktop Entry' else ('Name',):

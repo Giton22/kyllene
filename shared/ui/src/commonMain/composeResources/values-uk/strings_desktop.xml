@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Ukrainian (uk): translated from values/strings_desktop.xml, in polite formal voice (Ви). -->
+<resources>
+    <string name="desktop_attach_photos">Прикріпити фото</string>
+    <string name="desktop_attach_files">Прикріпити файли</string>
+    <string name="desktop_file_dialog_failed">Не вдалося відкрити діалог вибору файлу.</string>
+    <string name="desktop_attach_read_failed">Не вдалося прочитати файл.</string>
+    <string name="desktop_attach_no_camera">Застосунок для комп’ютера ще не підтримує камеру.</string>
+    <string name="desktop_attach_photo_too_large">Файл %1$s більший за 50 МБ.</string>
+    <string name="desktop_attach_file_too_large">Файл %1$s більший за %2$d МБ.</string>
+    <string name="desktop_attach_over_budget">Це понад 50 МБ вкладень за раз.</string>
+    <string name="desktop_attach_not_an_image">Не вдалося прочитати %1$s як зображення.</string>
+    <string name="desktop_save_title">Зберегти</string>
+    <string name="desktop_save_dialog_failed">Не вдалося відкрити діалог збереження.</string>
+    <string name="desktop_save_cancelled">Не збережено.</string>
+    <string name="desktop_saved_to">Збережено в %1$s</string>
+    <string name="desktop_save_failed">Не вдалося зберегти: %1$s</string>
+    <string name="desktop_pdf_unsupported">PDF-файли ще не відкриваються в застосунку для комп’ютера. Файл можна зберегти.</string>
+    <string name="desktop_widgets_unsupported">Віджети не відображаються в цій збірці застосунку для комп’ютера.</string>
+</resources>
