@@ -117,8 +117,6 @@ class SessionsViewModelTest {
         listMinMessages: MutableList<String?> = mutableListOf(),
         /** The `limit` of each `/api/sessions` read, in order. */
         listLimits: MutableList<Int> = mutableListOf(),
-        /** The `/api/sessions/search` results JSON, when a test exercises search. */
-        searchRows: String = "",
         /** Optional hook run before answering DELETE/PATCH requests, for simulating slow batches. */
         beforeMutate: suspend () -> Unit = {},
         /** Optional hook run before answering `/api/sessions` GET requests, for simulating slow refreshes. */
@@ -156,9 +154,6 @@ class SessionsViewModelTest {
                             ?: """{"sessions":[${rowsNow()}],"total":$total}""",
                         if (listFails()) HttpStatusCode.InternalServerError else listStatus, json,
                     )
-                }
-                request.url.encodedPath == "/api/sessions/search" -> {
-                    respond("""{"results":[$searchRows]}""", HttpStatusCode.OK, json)
                 }
                 request.url.encodedPath == "/api/auth/ws-ticket" -> respond("""{"ticket":"T","ttl_seconds":30}""", HttpStatusCode.OK, json)
                 request.url.encodedPath == "/api/sessions/search" -> respond(searchBody, HttpStatusCode.OK, json)
@@ -1723,6 +1718,8 @@ class SessionsViewModelTest {
             searchBody = """{"results":[{"id":"c","title":"Unrelated","snippet":"a message hit"}]}""",
         )
         vm.bind(gateway)
+        vm.awaitLoaded()
+        assertEquals(listOf("a", "b"), vm.state.value.sessions.map { it.id })
         vm.query.edit { append("release") }
         Snapshot.sendApplyNotifications()
         advanceTimeBy(400)
@@ -2263,7 +2260,7 @@ class SessionsViewModelTest {
                     """{"sessions":[{"id":"orphan","message_count":0},{"id":"real","title":"Real chat","message_count":2}],"total":2}"""
                 }
             },
-            searchRows = """{"id":"orphan","message_count":0}""",
+            searchBody = """{"results":[{"id":"orphan","message_count":0}]}""",
         )
 
         // While offline, pre-upgrade cached empty untitled rows are filtered out of Recent.
