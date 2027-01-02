@@ -41,10 +41,11 @@ class DebDescriptionTest(unittest.TestCase):
             self.assertEqual((installed / 'DEBIAN/md5sums').read_text(),
                              hashlib.md5(localized.encode()).hexdigest() + '  ' + LAUNCHER + '\n')
             comments = [line for line in localized.splitlines() if line.startswith('Comment')]
-            self.assertEqual(len(comments), 7)
+            self.assertEqual(len(comments), 8)
             self.assertIn('Comment=A desktop client for Hermes Agent.', comments)
             self.assertIn('Comment[pt_BR]=Um cliente de desktop para o Hermes Agent.', comments)
             self.assertIn('Comment[zh_CN]=Hermes Agent 的桌面客户端。', comments)
+            self.assertIn('Comment[uk]=Настільний клієнт для Hermes Agent.', comments)
 
 
 if __name__ == '__main__':
