@@ -144,7 +144,7 @@ class CiSourceTest(unittest.TestCase):
             components = [ET.parse(root / (app + '.metainfo.xml')).getroot() for app in
                           ('app.kyllene.Kyllene.Devel', 'app.kyllene.Kyllene')]
             ns = {'xml': 'http://www.w3.org/XML/1998/namespace'}
-            for locale in ('de', 'fr', 'es', 'pt-BR', 'zh-CN', 'hu'):
+            for locale in ('de', 'fr', 'es', 'pt-BR', 'zh-CN', 'hu', 'uk'):
                 with self.subTest(locale=locale):
                     suffix = '[' + locale.replace('-', '_') + ']'
                     self.assertEqual(stable['Desktop Entry']['Name' + suffix], 'Kyllene')

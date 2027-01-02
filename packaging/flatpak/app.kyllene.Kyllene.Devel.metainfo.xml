@@ -8,6 +8,7 @@
   <name xml:lang="pt-BR">Kyllene (desenvolvimento)</name>
   <name xml:lang="zh-CN">Kyllene（开发版）</name>
   <name xml:lang="hu">Kyllene (fejlesztői verzió)</name>
+  <name xml:lang="uk">Kyllene (розробка)</name>
   <summary>A client for Hermes Agent</summary>
   <summary xml:lang="de">Ein Client für Hermes Agent</summary>
   <summary xml:lang="fr">Un client pour Hermes Agent</summary>
@@ -15,6 +16,7 @@
   <summary xml:lang="pt-BR">Um cliente para o Hermes Agent</summary>
   <summary xml:lang="zh-CN">Hermes Agent 客户端</summary>
   <summary xml:lang="hu">Kliens a Hermes Agenthez</summary>
+  <summary xml:lang="uk">Клієнт для Hermes Agent</summary>
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>MIT</project_license>
   <description>
@@ -25,6 +27,7 @@
     <p xml:lang="pt-BR">Conecte o aplicativo de desktop Kyllene ao seu gateway Hermes.</p>
     <p xml:lang="zh-CN">使用 Kyllene 桌面应用连接你的 Hermes 网关。</p>
     <p xml:lang="hu">Csatlakoztasd a Kyllene asztali alkalmazást a Hermes-átjáródhoz.</p>
+    <p xml:lang="uk">Підключіть настільний застосунок Kyllene до вашого шлюзу Hermes.</p>
   </description>
   <launchable type="desktop-id">app.kyllene.Kyllene.Devel.desktop</launchable>
   <url type="homepage">https://kyllene.app/</url>

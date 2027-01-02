@@ -120,7 +120,7 @@ class QuickEntryTest {
     @Test
     fun parsesAllLocaleCataloguesAndEdgeCases() {
         val dirs = resourceRoot.listFiles { f -> f.isDirectory && (f.name == "values" || f.name.startsWith("values-")) }.orEmpty()
-        assertEquals(7, dirs.size, "Expected all 7 desktop locales under ${resourceRoot.absolutePath}")
+        assertEquals(8, dirs.size, "Expected all 8 desktop locales under ${resourceRoot.absolutePath}")
         dirs.forEach { dir ->
             val raw = stringsFor(dir)["quick_entry_keys"].orEmpty()
             val hints = parseShortcutHints(raw)
@@ -297,6 +297,7 @@ class QuickEntryTest {
             "values-fr" to Locale.FRENCH,
             "values-hu" to Locale.forLanguageTag("hu"),
             "values-pt-rBR" to Locale.forLanguageTag("pt-BR"),
+            "values-uk" to Locale.forLanguageTag("uk"),
             "values-zh-rCN" to Locale.SIMPLIFIED_CHINESE,
         )
         val previous = Locale.getDefault()

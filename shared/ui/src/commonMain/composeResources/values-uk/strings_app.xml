@@ -1,0 +1,421 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Ukrainian (uk): translated from values/strings_app.xml, in polite formal voice (Ви). -->
+<resources>
+    <string name="app_expanded">Розгорнуто</string>
+    <string name="app_collapsed">Згорнуто</string>
+    <string name="app_save">Зберегти</string>
+    <string name="app_try_again">Спробувати знову</string>
+    <string name="app_done">Готово</string>
+    <string name="app_palette_title">Палітра команд</string>
+    <string name="app_palette_placeholder">Пошук чатів, сторінок і дій</string>
+    <string name="app_palette_nothing">Нічого не знайдено</string>
+    <string name="app_palette_search">Пошук</string>
+    <string name="app_palette_search_all">Шукати «%1$s» в усіх чатах</string>
+    <string name="app_palette_go_to">Перейти до</string>
+    <string name="app_palette_this_chat">Цей чат</string>
+    <string name="app_palette_pinned">Закріплені</string>
+    <string name="app_palette_help">Довідка</string>
+    <string name="app_page_chats">Чати</string>
+    <string name="app_page_bots">Боти</string>
+    <string name="app_page_inbox">Вхідні</string>
+    <string name="app_page_scheduled">Заплановані</string>
+    <string name="app_page_archived">Архівовані чати</string>
+    <string name="app_page_capabilities">Можливості</string>
+    <string name="app_page_config">Конфігурація</string>
+    <string name="app_page_insights">Аналітика</string>
+    <string name="app_new_chat">Новий чат</string>
+    <string name="app_search_chats">Пошук чатів</string>
+    <string name="app_pick_model">Обрати модель</string>
+    <string name="app_find_in_chat">Знайти в чаті</string>
+    <string name="app_new_window">Відкрити в новому вікні</string>
+    <string name="app_chat_options">Параметри чату</string>
+    <string name="app_usage">Використання</string>
+    <string name="app_processes">Процеси</string>
+    <string name="app_checkpoints">Контрольні точки</string>
+    <string name="app_theme_light">Світла тема</string>
+    <string name="app_theme_dark">Темна тема</string>
+    <string name="app_theme_system">Системна тема</string>
+    <string name="app_keyboard_shortcuts">Сполучення клавіш</string>
+    <string name="app_keys_composer">Поле введення</string>
+    <string name="app_keys_app">Застосунок</string>
+    <string name="app_keys_send">Надіслати</string>
+    <string name="app_keys_new_line">Новий рядок</string>
+    <string name="app_keys_queue">Поставити в чергу після поточної відповіді</string>
+    <string name="app_keys_earlier_prompts">Попередні промпти</string>
+    <string name="app_keys_stop">Зупинити відповідь</string>
+    <string name="app_keys_focus_composer">Фокус на полі введення</string>
+    <string name="app_keys_next_chat">Наступний чат</string>
+    <string name="app_keys_previous_chat">Попередній чат</string>
+    <string name="app_keys_chat_in_list">Чат 1–9 у списку</string>
+    <string name="app_keys_find_in_chat">Знайти в цьому чаті</string>
+    <string name="app_keys_toggle_file">Сховати або показати відкритий файл</string>
+    <string name="app_keys_files_in_prompt">Файли та теки в промпті</string>
+    <string name="app_keys_chat_new_window">Відкрити чат у новому вікні</string>
+    <string name="app_keys_pin">Закріпити або відкріпити чат</string>
+    <string name="app_keys_archive">Архівувати чат</string>
+    <string name="app_keys_scroll_page">Прокрутити на сторінку</string>
+    <string name="app_keys_first_latest">Перше або останнє повідомлення</string>
+    <string name="app_keys_step_chats">Попередній або наступний чат</string>
+    <string name="app_keys_sidebar">Показати або сховати бічну панель</string>
+    <string name="app_keys_zoom">Збільшити / зменшити / скинути масштаб</string>
+    <string name="app_keys_save">Зберегти завдання або config.yaml</string>
+    <string name="app_keys_close_window">Закрити вікно</string>
+    <string name="app_keys_quick_entry">Швидке введення звідусіль</string>
+    <string name="app_keys_these">Ці сполучення клавіш</string>
+    <string name="app_loading">Завантаження</string>
+    <string name="app_clear">Очистити</string>
+    <string name="app_show_password">Показати пароль</string>
+    <string name="app_hide_password">Сховати пароль</string>
+    <string name="app_dismiss">Закрити</string>
+    <string name="app_copy">Скопіювати</string>
+    <string name="app_copied">Скопійовано</string>
+    <string name="app_open_picture">Відкрити зображення</string>
+    <string name="app_picture_failed">Не вдалося завантажити зображення</string>
+    <string name="app_not_connected">Не підключено</string>
+    <string name="app_reconnecting">Повторне підключення…</string>
+    <string name="app_connected">Підключено</string>
+    <string name="app_offline_retrying">Не в мережі · повтор за %1$d с</string>
+    <string name="app_session_expired">Термін дії сеансу минув</string>
+    <string name="app_connection_refused">З’єднання відхилено</string>
+    <string name="app_failure_host_not_found">Не вдалося знайти %1$s.</string>
+    <string name="app_failure_refused">%1$s відхилив з’єднання. Чи працює шлюз?</string>
+    <string name="app_failure_no_route">Немає маршруту до %1$s. Чи цей пристрій у його мережі?</string>
+    <string name="app_failure_connect_timeout">%1$s не відповів.</string>
+    <string name="app_failure_offline">Цей пристрій не в мережі.</string>
+    <string name="app_failure_tls_untrusted">Сертифікат для %1$s не є довіреним.</string>
+    <string name="app_failure_tls_hostname">Сертифікат не відповідає %1$s.</string>
+    <string name="app_failure_tls_expired">Термін дії сертифіката для %1$s минув.</string>
+    <string name="app_failure_tls_client_cert">%1$s вимагає клієнтський сертифікат.</string>
+    <string name="app_failure_tls_handshake">Не вдалося встановити безпечне з’єднання з %1$s.</string>
+    <string name="app_failure_gateway_down">%1$s відповів %2$d: шлюз за ним не працює.</string>
+    <string name="app_failure_server_error">%1$s відповів %2$d: у шлюзі сталася помилка.</string>
+    <string name="app_failure_login_redirect">%1$s перенаправив застосунок на сторінку входу.</string>
+    <string name="app_failure_no_chat_route">%1$s не має кінцевої точки чату (/api/ws).</string>
+    <string name="app_failure_forbidden">%1$s відхилив підключення до чату.</string>
+    <string name="app_failure_ticket_rejected">%1$s не прийняв облікові дані підключення.</string>
+    <string name="app_failure_session_expired">Термін дії вашого входу до %1$s минув.</string>
+    <string name="app_failure_no_response">%1$s підключився, але не відповів вчасно.</string>
+    <string name="app_failure_unexpected_reply">%1$s відповів не як Hermes.</string>
+    <string name="app_failure_closed">З’єднання з %1$s закрито (%2$d).</string>
+    <string name="app_failure_dropped">З’єднання з %1$s перервано.</string>
+    <string name="app_sign_in_again">Термін дії сеансу минув. Увійдіть знову.</string>
+    <string name="app_chat_fallback_title">Чат</string>
+    <string name="app_untitled_session">Сеанс без назви</string>
+    <string name="app_share_bot_gone">Не вдалося відкрити чат %1$s, тому надіслане додано до нового чату.</string>
+    <string name="app_call_opening">Відкриття дзвінка…</string>
+    <string name="app_call_failed">Не вдалося почати дзвінок</string>
+    <string name="app_ok">ОК</string>
+    <string name="app_call_invalid_target">Оберіть дійсну ціль дзвінка за замовчуванням у налаштуваннях.</string>
+    <string name="app_call_bot_unavailable">Цей бот недоступний. Оберіть ціль дзвінка за замовчуванням у налаштуваннях.</string>
+    <string name="app_call_open_failed">Не вдалося відкрити ціль дзвінка за замовчуванням. %1$s</string>
+    <string name="app_call_bot_unreachable">Не вдалося зв’язатися з ботом. Спробуйте знову після підключення.</string>
+    <string name="app_call_open_retry">Не вдалося відкрити ціль дзвінка за замовчуванням. Спробуйте знову.</string>
+    <string name="app_bot_model_note">%1$s використовує її в усіх своїх чатах, включно з чатом бота та автоматизаціями.</string>
+    <string name="app_bot_capabilities">Можливості %1$s</string>
+    <string name="app_bot_capabilities_note">Зміни застосовуються до нових чатів %1$s. Якщо чат бота не підхопить зміну, «Почати спочатку» створить новий чат з усіма налаштуваннями, заданими тут.</string>
+    <string name="app_bot_config">Конфігурація %1$s</string>
+    <string name="app_bot_config_note">Власні налаштування %1$s, збережені в config.yaml його профілю. Більшість із них застосовується з наступного чату.</string>
+    <string name="app_suggestions_no_reason">Шлюз не встановив це.</string>
+    <string name="app_suggestions_not_listed">Встановлено, але шлюз ще не показує це у списку. Перезапустіть шлюз і перевірте знову.</string>
+    <string name="time_today">Сьогодні</string>
+    <string name="time_yesterday">Учора</string>
+    <string name="time_yesterday_at">Учора, %1$s</string>
+    <string name="time_weekday_at">%1$s %2$s</string>
+    <string name="time_month_day">%2$s %1$s</string>
+    <string name="time_with_year">%1$s, %2$s</string>
+    <string name="time_with_clock">%1$s, %2$s</string>
+    <string name="time_full">%1$s, %2$s, %3$s</string>
+    <string name="time_am">дп</string>
+    <string name="time_pm">пп</string>
+    <string-array name="time_months_short">
+        <item>січ.</item>
+        <item>лют.</item>
+        <item>бер.</item>
+        <item>квіт.</item>
+        <item>трав.</item>
+        <item>черв.</item>
+        <item>лип.</item>
+        <item>серп.</item>
+        <item>вер.</item>
+        <item>жовт.</item>
+        <item>лист.</item>
+        <item>груд.</item>
+    </string-array>
+    <string-array name="time_weekdays_short">
+        <item>Пн</item>
+        <item>Вт</item>
+        <item>Ср</item>
+        <item>Чт</item>
+        <item>Пт</item>
+        <item>Сб</item>
+        <item>Нд</item>
+    </string-array>
+    <string-array name="time_weekdays">
+        <item>Понеділок</item>
+        <item>Вівторок</item>
+        <item>Середа</item>
+        <item>Четвер</item>
+        <item>П’ятниця</item>
+        <item>Субота</item>
+        <item>Неділя</item>
+    </string-array>
+    <string name="time_saved_just_now">Збережена копія · щойно</string>
+    <string name="time_saved_ago">Збережена копія · %1$s тому</string>
+    <string name="journey_title">Шлях</string>
+    <string name="journey_detail">%1$s і %2$s, засвоєні агентом цього профілю.</string>
+    <plurals name="journey_skills">
+        <item quantity="one">%1$d навичка</item>
+        <item quantity="few">%1$d навички</item>
+        <item quantity="many">%1$d навичок</item>
+        <item quantity="other">%1$d навички</item>
+    </plurals>
+    <plurals name="journey_memories">
+        <item quantity="one">%1$d запис пам’яті</item>
+        <item quantity="few">%1$d записи пам’яті</item>
+        <item quantity="many">%1$d записів пам’яті</item>
+        <item quantity="other">%1$d запису пам’яті</item>
+    </plurals>
+    <string name="journey_error">Не вдалося завантажити шлях.</string>
+    <string name="journey_empty">Ще нічого не засвоєно. Тут з’являться навички, які створює агент, і записи пам’яті, які він зберігає.</string>
+    <string name="journey_undated">Без дати</string>
+    <string name="journey_month_year">%1$s %2$s</string>
+    <string-array name="journey_months">
+        <item>Січень</item>
+        <item>Лютий</item>
+        <item>Березень</item>
+        <item>Квітень</item>
+        <item>Травень</item>
+        <item>Червень</item>
+        <item>Липень</item>
+        <item>Серпень</item>
+        <item>Вересень</item>
+        <item>Жовтень</item>
+        <item>Листопад</item>
+        <item>Грудень</item>
+    </string-array>
+    <string name="journey_pinned">Закріплені</string>
+    <string name="journey_back">Назад до шляху</string>
+    <string name="journey_unreadable">Не вдалося прочитати цей запис.</string>
+    <string name="journey_memory">Запис пам’яті</string>
+    <string name="journey_skill">Навичка</string>
+    <plurals name="journey_used">
+        <item quantity="one">використано %1$d раз</item>
+        <item quantity="few">використано %1$d рази</item>
+        <item quantity="many">використано %1$d разів</item>
+        <item quantity="other">використано %1$d разу</item>
+    </plurals>
+    <string name="journey_archived">архівовано</string>
+    <string name="pet_title">Улюбленці</string>
+    <string name="pet_detail">Улюбленець належить до профілю, тому Hermes Desktop показує того самого.</string>
+    <string name="pet_empty">Шлюз не має доступних улюбленців.</string>
+    <string name="pet_hide">Сховати улюбленця</string>
+    <string name="pet_error_load">Не вдалося завантажити улюбленців.</string>
+    <string name="pet_error_adopt">Не вдалося взяти %1$s.</string>
+    <string name="plugins_title">Плагіни</string>
+    <string name="plugins_detail">Плагіни панелі шлюзу з власною сторінкою, як-от Kanban. Вони відкриваються в застосунку.</string>
+    <string name="plugins_error">Не вдалося завантажити плагіни</string>
+    <string name="plugins_empty">Немає сторінок плагінів</string>
+    <string name="plugins_empty_detail">Плагін із власною сторінкою, як-от Kanban, з’явиться тут.</string>
+    <string name="plugins_open">Відкрити %1$s</string>
+    <string name="plugins_close_page">Закрити сторінку</string>
+    <string name="plugins_page_failed">Не вдалося відкрити сторінку.</string>
+    <string name="app_open_link">Відкрити посилання</string>
+    <string name="app_copy_link">Скопіювати посилання</string>
+    <string name="wallpaper_dialog_title">Тло чату</string>
+    <string name="wallpaper_dialog_failed">Не вдалося відкрити вікно вибору файлу.</string>
+    <string name="wallpaper_too_large">Це фото завелике або його не вдається прочитати.</string>
+    <string name="wallpaper_not_an_image">Цей файл не є зображенням, яке Kyllene може прочитати.</string>
+    <string name="wallpaper_read_failed">Не вдалося прочитати це зображення.</string>
+    <string name="gateways_title">Шлюзи</string>
+    <string name="gateways_detail">Кожен шлюз — це окремий Hermes зі своїми профілями та чатами.</string>
+    <string name="gateways_make_primary">Зробити основним</string>
+    <string name="gateways_rename">Перейменувати</string>
+    <string name="gateways_primary">Основний</string>
+    <string name="gateways_signed_out">Вихід виконано</string>
+    <string name="gateways_signed_out_after">· Вихід виконано</string>
+    <string name="gateways_client_cert">Клієнтський сертифікат</string>
+    <string name="gateways_more_for">Більше для %1$s</string>
+    <string name="gateways_rename_title">Перейменувати шлюз</string>
+    <string name="gateways_rename_detail">Залиште порожнім, щоб показувати його адресу.</string>
+    <string name="gateways_remove_title">Прибрати шлюз?</string>
+    <string name="gateways_remove_detail">Kyllene вийде з «%1$s» і забуде його. Його чати залишаться на шлюзі.</string>
+    <string name="gateways_client_cert_detail">Kyllene передає цей сертифікат шлюзу «%1$s», коли його сервер вимагає сертифікат. Ключ залишається в системному сховищі; зберігається лише його назва.</string>
+    <string name="gateways_pick">Обрати…</string>
+    <string name="gateways_change">Змінити…</string>
+    <string name="gateways_clear">Очистити</string>
+    <string name="gateways_same_machine">Той самий комп’ютер, що й…</string>
+    <string name="gateways_same_machine_detail">Коли «%1$s» перестане відповідати, Kyllene перейде на іншу адресу, збережену для того самого комп’ютера.</string>
+    <string name="gateways_same_machine_none">Немає</string>
+    <string name="gateways_same_machine_as">Той самий комп’ютер, що й %1$s</string>
+    <string name="gateways_failed_over">Не вдалося зв’язатися з %1$s. Виконано перехід на %2$s.</string>
+    <string name="connect_welcome">Вітаємо в Kyllene</string>
+    <string name="connect_welcome_detail">Підключіться до свого шлюзу Hermes Agent. Нічого не надсилається, доки ви не ввійдете.</string>
+    <string name="connect_add_gateway">Додати шлюз</string>
+    <string name="connect_add_gateway_detail">Підключіться до іншого шлюзу Hermes Agent. Ви залишитеся в системі на всіх збережених шлюзах.</string>
+    <string name="connect_address">Адреса шлюзу</string>
+    <string name="connect_address_detail">Де працює ваша панель hermes dashboard: локальна мережа, Tailscale або HTTPS.</string>
+    <string name="connect_url_required">Потрібно вказати URL шлюзу.</string>
+    <string name="connect_url_scheme">URL шлюзу має починатися з http:// або https://, отримано %1$s</string>
+    <string name="connect_url_invalid">URL шлюзу недійсний: %1$s</string>
+    <string name="connect_url_no_host">URL шлюзу не містить хоста.</string>
+    <string name="connect_start_dashboard">Якщо панель ще не запущена, виконайте цю команду на сервері:</string>
+    <string name="connect_exposed">Ця адреса не є приватною й не використовує https://, тож ваш пароль і чати передаватимуться інтернетом без шифрування. Використовуйте https://, Tailscale або власну мережу.</string>
+    <string name="connect_which_address">Яку адресу вказати?</string>
+    <string name="connect_behind_access">За Cloudflare Access?</string>
+    <string name="connect_behind_pangolin">За Pangolin?</string>
+    <string name="connect_need_cert">Потрібен клієнтський сертифікат?</string>
+    <string name="connect_continue">Перейти до входу</string>
+    <string name="connect_back_to_gateway">Назад до мого шлюзу</string>
+    <string name="connect_test">Перевірити</string>
+    <string name="connect_testing">Перевірка…</string>
+    <string name="connect_test_connection">Перевірити з’єднання</string>
+    <string name="connect_testing_connection">Перевірка з’єднання</string>
+    <string name="connect_access_hint">Якщо цю адресу захищає Cloudflare Access, створіть сервісний токен у Cloudflare Zero Trust (Access → Service credentials) і додайте для нього політику Service Auth до застосунку Access.</string>
+    <string name="connect_access_saved">Для цієї адреси збережено сервісний токен</string>
+    <string name="connect_forget">Забути</string>
+    <string name="connect_access_keep">Залиште поля порожніми, щоб продовжити його використовувати, або введіть новий токен, щоб замінити його.</string>
+    <string name="connect_client_id">Client ID</string>
+    <string name="connect_client_secret">Client Secret</string>
+    <string name="connect_client_secret_detail">Зберігається в зашифрованому вигляді на цьому телефоні й надсилається лише на цю адресу.</string>
+    <string name="connect_client_secret_detail_desktop">Зберігається в зашифрованому вигляді на цьому комп’ютері й надсилається лише на цю адресу.</string>
+    <string name="connect_access_half_filled">Введіть і Client ID, і Client Secret, або залиште обидва поля порожніми.</string>
+    <string name="connect_pangolin_hint">Якщо цю адресу захищає Pangolin, створіть токен доступу до ресурсу в Pangolin і введіть тут його Token ID та Token Secret.</string>
+    <string name="connect_pangolin_saved">Для цієї адреси збережено токен доступу Pangolin</string>
+    <string name="connect_pangolin_token_id">Token ID</string>
+    <string name="connect_pangolin_token_secret">Token Secret</string>
+    <string name="connect_pangolin_half_filled">Введіть і Token ID, і Token Secret, або залиште обидва поля порожніми.</string>
+    <string name="connect_cert_demanded">Цей сервер вимагає клієнтський сертифікат перед початком обміну. Оберіть той, який він вам надав, і повторіть перевірку.</string>
+    <string name="connect_cert_hint">Якщо проксі перед цією адресою вимагає клієнтський сертифікат, оберіть його тут, щоб перевірка, вхід і чат пред’являли його.</string>
+    <string name="connect_cert_kept">Сам ключ залишається в системному сховищі; зберігається лише його назва для кожного шлюзу.</string>
+    <string name="connect_pick_cert">Обрати сертифікат</string>
+    <string name="connect_reachable">Hermes доступний</string>
+    <string name="connect_reachable_version">Hermes %1$s доступний</string>
+    <string name="connect_tested_next">Далі перевіряється вхід, а потім чат</string>
+    <string name="connect_agent_gateway">Шлюз агента</string>
+    <string name="connect_running">Працює</string>
+    <string name="connect_stopped">Зупинено</string>
+    <string name="connect_sign_in_not_required">Не потрібно</string>
+    <string name="connect_sign_in_password_or_browser">Пароль або браузер</string>
+    <string name="connect_sign_in_password">Ім’я користувача та пароль</string>
+    <string name="connect_sign_in_browser">У браузері (SSO)</string>
+    <string name="connect_sign_in_unsupported">Не підтримується</string>
+    <string name="connect_profiles">Профілі</string>
+    <string name="connect_no_sign_in">Немає способу входу для застосунку</string>
+    <string name="connect_no_sign_in_detail">Ця панель керування не пропонує ні входу за іменем користувача й паролем, ні входу через браузер. Оновіть Hermes або налаштуйте провайдер входу за паролем на сервері.</string>
+    <string name="connect_auth_off">Захист входу вимкнено</string>
+    <string name="connect_auth_off_detail">Панель керування прив’язана до loopback, тому інші пристрої не зможуть спілкуватися в чаті. Запустіть її з --host 0.0.0.0 і налаштуйте провайдер паролів.</string>
+    <string name="connect_guide_local">Той самий Wi-Fi або локальна мережа</string>
+    <string name="connect_guide_local_detail">Вкажіть локальну адресу й порт сервера, наприклад 192.168.1.20:9119. Запустіть панель керування з --host 0.0.0.0, щоб інші пристрої могли підключитися.</string>
+    <string name="connect_guide_tailscale_detail">Увімкніть Tailscale на цьому телефоні та вкажіть Tailscale-адресу сервера, наприклад 100.64.0.1:9119 або його ім’я .ts.net. Працює і поза домом.</string>
+    <string name="connect_guide_tailscale_detail_desktop">Увімкніть Tailscale на цьому комп’ютері та вкажіть Tailscale-адресу сервера, наприклад 100.64.0.1:9119 або його ім’я .ts.net. Працює і поза домом.</string>
+    <string name="connect_guide_https_detail">Використовуйте адресу https://, коли панель керування працює за проксі із сертифікатом. Проксі також має пропускати оновлення WebSocket на /api/ws.</string>
+    <string name="signin_title">Вхід</string>
+    <string name="signin_detail_browser">Увійдіть до %1$s у браузері через обліковий запис, який використовує його панель керування.</string>
+    <string name="signin_detail_both">Введіть ім’я користувача й пароль панелі керування, налаштовані на %1$s, або увійдіть у браузері.</string>
+    <string name="signin_detail_password">Введіть ім’я користувача й пароль панелі керування, налаштовані на %1$s.</string>
+    <string name="signin_username">Ім’я користувача</string>
+    <string name="signin_password">Пароль</string>
+    <string name="signin_signing_in">Вхід…</string>
+    <string name="signin_with_browser">Увійти через браузер</string>
+    <string name="signin_waiting_browser">Очікування браузера…</string>
+    <string name="signin_finish_in_browser">Завершіть вхід на відкритій сторінці. Kyllene повернеться самостійно, щойно ви закінчите.</string>
+    <string name="signin_battery_restricted">Використання акумулятора для Kyllene має режим «Обмежено», тому Android не дозволяє браузеру передати вхід назад. Дозвольте роботу у фоновому режимі, а потім поверніться сюди.</string>
+    <string name="signin_battery_settings">Налаштування акумулятора</string>
+    <string name="signin_different_gateway">Використати інший шлюз</string>
+    <string name="signin_gateway_chip">Шлюз %1$s</string>
+    <string name="signin_or">або</string>
+    <string name="signin_error_missing">Введіть ім’я користувача та пароль.</string>
+    <string name="signin_error_wrong">Неправильне ім’я користувача або пароль.</string>
+    <string name="signin_error_rejected">Вхід відхилено.</string>
+    <string name="signin_error_rate_limited">Забагато спроб. Зачекайте трохи й спробуйте ще раз.</string>
+    <string name="signin_error_unreachable">Не вдалося підключитися до шлюзу: %1$s</string>
+    <string name="check_stage_server">Доступ до сервера</string>
+    <string name="check_stage_sign_in">Вхід</string>
+    <string name="check_stage_live">Живе підключення</string>
+    <string name="check_not_checked_yet">Ще не перевірено.</string>
+    <string name="check_step">Крок %1$d із %2$d</string>
+    <string name="check_disc">%1$s, %2$s</string>
+    <string name="check_state_checking">Перевірка</string>
+    <string name="check_state_passed">Успішно</string>
+    <string name="check_state_failed">Помилка</string>
+    <string name="check_state_skipped">Пропущено</string>
+    <string name="check_state_not_checked">Не перевірено</string>
+    <string name="check_what_to_do">Що робити</string>
+    <string name="check_server_answers">Hermes %1$s відповідає за адресою %2$s.</string>
+    <string name="check_signed_in_as">Вхід виконано як %1$s.</string>
+    <string name="check_live_ready">Підключення чату відкрилося, і шлюз повідомив про готовність.</string>
+    <string name="check_needs_server">Спершу потрібен доступ до сервера.</string>
+    <string name="check_needs_sign_in">Спершу потрібно увійти.</string>
+    <string name="check_sign_in_expired">Цей телефон не ввійшов до шлюзу або термін дії входу минув.</string>
+    <string name="check_sign_in_rate_limited">Шлюз обмежує кількість спроб входу.</string>
+    <string name="check_sign_in_unavailable">Не вдалося виконати перевірку входу: %1$s</string>
+    <string name="check_sign_in_refused">Шлюз відхилив перевірку входу: %1$s</string>
+    <string name="check_ticket_expired">Шлюз не видав квиток чату: термін дії входу минув.</string>
+    <string name="check_ticket_unavailable">Не вдалося запитати квиток чату: %1$s</string>
+    <string name="check_requests_rate_limited">Шлюз обмежує кількість запитів.</string>
+    <string name="check_ticket_refused">Шлюз не видав квиток чату: %1$s</string>
+    <string name="check_never_ready">Підключення чату відкрилося, але шлюз так і не повідомив про готовність.</string>
+    <string name="check_no_chat_endpoint">Ця панель керування не має кінцевої точки чату (/api/ws).</string>
+    <string name="check_chat_guarded">Шлюз відхилив підключення чату (захист Host/Origin).</string>
+    <string name="check_chat_login_redirect">Підключення чату було перенаправлено на сторінку входу (HTTP %1$s).</string>
+    <string name="check_chat_refused">Підключення чату відхилено (HTTP %1$s).</string>
+    <string name="check_ticket_rejected">Шлюз відхилив квиток чату.</string>
+    <string name="check_chat_cert_required">Сервер запитав клієнтський сертифікат під час підключення чату: %1$s</string>
+    <string name="check_chat_failed">Помилка підключення чату: %1$s</string>
+    <string name="check_server_cert_required">Не вдається підключитися до %1$s: сервер запитав клієнтський сертифікат (%2$s).</string>
+    <string name="check_not_hermes">За адресою %1$s щось відповіло, але це не панель керування Hermes.</string>
+    <string name="check_not_hermes_status">За адресою %1$s щось відповіло (HTTP %2$s), але це не панель керування Hermes.</string>
+    <string name="check_access_token_refused">Cloudflare Access відхилив сервісний токен цього шлюзу (HTTP %1$s).</string>
+    <string name="check_access_blocked">Cloudflare Access зупинив запит, перш ніж він дійшов до Hermes (HTTP %1$s).</string>
+    <string name="check_pangolin_token_refused">Недійсний токен доступу Pangolin (HTTP %1$s).</string>
+    <string name="check_unreachable">Не вдається підключитися до %1$s: %2$s</string>
+    <string name="check_fix_sign_in_again">Увійдіть ще раз.</string>
+    <string name="check_fix_sign_in_password_or_browser">Увійдіть ще раз за паролем панелі керування або через браузер.</string>
+    <string name="check_fix_wait_a_minute">Зачекайте хвилину й спробуйте ще раз.</string>
+    <string name="check_fix_sign_in_or_update">Увійдіть ще раз; якщо помилка повториться, оновіть Hermes.</string>
+    <string name="check_fix_update_hermes_try_again">Оновіть Hermes і спробуйте ще раз.</string>
+    <string name="hermes_unsupported_version">Для Kyllene потрібен Hermes Agent 0.22 або новіший. Виконайте `hermes update`.</string>
+    <string name="check_fix_proxy_forwards_ws">Перевірте, чи проксі пересилає /api/ws.</string>
+    <string name="check_fix_agent_running">Перевірте, чи працює шлюз агента на сервері. За проксі дозвольте оновлення WebSocket на /api/ws.</string>
+    <string name="check_fix_exact_address">Вкажіть точну адресу, для якої налаштовано панель керування, і перевірте, чи ввімкнено вбудований чат.</string>
+    <string name="check_fix_access_token_or_proxy">За Cloudflare Access додайте сервісний токен для цього шлюзу. Інакше перевірте, чи проксі пересилає /api/ws.</string>
+    <string name="check_fix_allow_upgrades">За проксі дозвольте оновлення WebSocket на /api/ws.</string>
+    <string name="check_fix_allow_upgrades_or_retry">За проксі дозвольте оновлення WebSocket на /api/ws; інакше спробуйте ще раз.</string>
+    <string name="check_fix_client_cert">Прикріпіть до шлюзу клієнтський сертифікат, який вимагає цей сервер (його псевдонім у системному сховищі), і повторіть перевірку.</string>
+    <string name="check_fix_dashboard_port">Використовуйте власний порт панелі керування (за замовчуванням 9119). За проксі перевірте, чи він перенаправляє трафік на панель керування.</string>
+    <string name="check_fix_check_access_token">Перевірте Client ID і Client Secret, а також чи має застосунок Access політику Service Auth із цим токеном.</string>
+    <string name="check_fix_add_access_token">Додайте сервісний токен Cloudflare Access для цього шлюзу й призначте застосунку Access політику Service Auth, яка його містить.</string>
+    <string name="check_fix_check_pangolin_token">Перевірте Token ID і Token Secret для Pangolin, а також чи дозволяє токен доступ до цього ресурсу.</string>
+    <string name="check_fix_loopback">Ця адреса вказує на цей телефон, а не на сервер. Натомість використовуйте локальну або Tailscale-адресу сервера.</string>
+    <string name="check_fix_tailscale">Увімкніть Tailscale на цьому телефоні й перевірте, чи сервер у мережі в тому самому tailnet.</string>
+    <string name="check_fix_https">Перевірте, чи домен вказує на сервер, його сертифікат дійсний, а проксі пересилає запити на панель керування.</string>
+    <string name="check_fix_local_network">Підключіться до того самого Wi-Fi або мережі, що й сервер, і запустіть панель керування з --host 0.0.0.0, щоб інші пристрої мали до неї доступ.</string>
+    <string name="check_fix_reachable">Перевірте адресу й порт, а також чи доступний сервер із цього телефона.</string>
+    <string name="check_fix_client_cert_desktop">Імпортуйте клієнтський сертифікат PKCS#12, який вимагає цей сервер, і повторіть перевірку.</string>
+    <string name="check_fix_client_cert_unsupported">Ця збірка Kyllene не може передавати клієнтські сертифікати. Для цього сервера скористайтеся застосунком для Android або Linux Flatpak.</string>
+    <string name="client_cert_import_title">Імпорт клієнтського сертифіката</string>
+    <string name="client_cert_import">Імпортувати</string>
+    <string name="client_cert_importing">Імпорт…</string>
+    <string name="client_cert_import_detail">Введіть пароль до вибраного файлу PKCS#12. Його ключ зберігатиметься в зашифрованому вигляді для цього імені хоста TLS. Шлюзи зі спільним іменем хоста також використовують спільний вибір сертифіката незалежно від порту чи шляху.</string>
+    <string name="client_cert_password">Пароль PKCS#12</string>
+    <string name="client_cert_invalid">Kyllene не вдалося відкрити цей клієнтський сертифікат. Перевірте пароль і виберіть файл PKCS#12 з одним чинним клієнтським сертифікатом, відповідним приватним ключем і ланцюжком сертифікатів.</string>
+    <string name="client_cert_regular_file">Виберіть звичайний файл PKCS#12. Символічні посилання, пристрої та іменовані канали не можна імпортувати.</string>
+    <string name="client_cert_read_failed">Не вдалося прочитати цей файл PKCS#12. Виберіть його ще раз і перевірте доступ до файлу.</string>
+    <string name="client_cert_clear_selection">Скинути вибір</string>
+    <string name="connect_cert_kept_desktop">Імпортовані ключі зберігаються в зашифрованому вигляді для цього імені хоста TLS. Після скидання цього вибору може й надалі використовуватися інший збережений сертифікат для того самого імені хоста. Імпортовані ключі залишаються в зашифрованих налаштуваннях.</string>
+    <string name="gateways_client_cert_detail_desktop">Kyllene передає цей сертифікат шлюзу «%1$s», коли його сервер запитує сертифікат. Імпортовані ключі зберігаються в зашифрованому вигляді для цього імені хоста TLS. Після скидання цього вибору може й надалі використовуватися інший збережений сертифікат для того самого імені хоста. Імпортовані ключі залишаються в зашифрованих налаштуваннях.</string>
+    <string name="client_cert_storage_unavailable">Kyllene не вдалося отримати ключ сховища. Розблокуйте в’язку ключів стільниці, перевірте доступність порталу Secret і повторіть спробу.</string>
+    <string name="client_cert_storage_cancelled">Розблокування сховища скасовано. Повторіть спробу, щоб розблокувати його; наявні дані збережено.</string>
+    <string name="client_cert_storage_corrupt">Kyllene не вдалося відкрити зашифровані налаштування. Відновіть справну резервну копію або скористайтеся початковою ідентичністю застосунку. Наявні дані збережено.</string>
+    <string name="client_cert_storage_version">Для цього формату налаштувань потрібна інша версія Kyllene. Наявні дані збережено.</string>
+    <string name="client_cert_storage_read">Kyllene не вдалося прочитати налаштування або файл перевищує 16 MiB. Перевірте доступ до файлу перед повторною спробою.</string>
+    <string name="client_cert_storage_write">Kyllene не вдалося завершити збереження або очищення налаштувань. Наявні копії збережено; перевірте вільне місце на диску й доступ до файлу перед повторною спробою.</string>
+    <string name="client_cert_storage_uncertain">Kyllene не вдалося підтвердити збереження налаштувань. Перевірте доступ до файлу, потім повторіть запуск або закрийте й перезапустіть застосунок перед подальшими змінами.</string>
+    <string name="client_cert_storage_changed">Налаштування було змінено поза цим вікном. Закрийте й перезапустіть Kyllene, щоб перезавантажити їх перед збереженням.</string>
+    <string name="client_cert_storage_legacy">Виявлено суперечливі або незавершені застарілі налаштування. Наявні файли збережено. Закрийте застосунок і впорядкуйте старішу копію перед повторною спробою.</string>
+    <string name="client_cert_storage_unsupported">Kyllene не вдалося перевірити ідентичність застосунку Flatpak. Перевірте встановлення перед повторною спробою. Резервний режим без шифрування недоступний.</string>
+    <string name="time_reset_today">Скидання о %1$s</string>
+    <string name="time_reset_tomorrow">Скидання завтра о %1$s</string>
+    <string name="time_reset_weekday">Скидання %1$s о %2$s</string>
+    <string name="time_reset_date">Скидання %1$s, %2$s о %3$s</string>
+</resources>
